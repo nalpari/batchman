@@ -22,6 +22,7 @@ sources:
 `create-next-app`으로 만든 초기 상태의 웹 앱이다. 화면은 기본 페이지(`/`) 하나뿐이고, 서비스 목적과 도메인은 아직 문서화하지 않았다.
 
 - Next.js 16.5 (App Router, `src/app`), React 19.3, Tailwind CSS v4, TypeScript[^package-json]
+- Supabase 클라이언트(`@supabase/ssr`, `@supabase/supabase-js`)를 의존성으로 두었다. 아직 쓰는 코드는 없다.[^package-json]
 - React Compiler, Cache Components, Partial Prefetching 활성[^next-config]
 - import 별칭: `@/*` → `src/*`
 
