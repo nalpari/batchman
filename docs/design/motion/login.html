@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인, batchman</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 7h20M2 17h20' stroke='%2317191b' stroke-width='4'/%3E%3Cpath d='M13 2h5v20h-5z' fill='%23e8390e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@500&display=swap">
+<link rel="stylesheet" href="motion.css">
+<style>
+.page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: center; gap: 0 40px; padding: 24px 0 56px; }
+h1 { font-size: clamp(38px, 5.2vw, 76px); line-height: 1.06; }
+.sub { margin-top: 20px; max-width: 24em; font-size: 17px; line-height: 1.7; color: var(--dim); text-wrap: balance; }
+
+/* 배경, 테두리, 글자색, G 로고 색은 구글 로그인 버튼의 밝은 테마 값이다. 바꾸지 않는다. */
+.google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 360px; height: 52px; margin-top: 32px; padding: 0 20px; border: 1px solid #747775; border-radius: 6px; background: #fff; color: #1f1f1f; font: 500 16px/20px Roboto, var(--ui); transition: background .2s; }
+.google:hover { background: #f2f3f4; }
+.google:active { transform: scale(.985); }
+.google[aria-disabled=true] { cursor: progress; background: #fff; transform: none; }
+.google svg { flex: none; }
+.wait { display: none; width: 20px; height: 20px; border: 2.5px solid #cfd3d6; border-top-color: var(--ink); border-radius: 50%; animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+[data-state=loading] .google svg { display: none; }
+[data-state=loading] .wait { display: block; }
+.error { text-wrap: pretty; display: flex; gap: 10px; max-width: 26em; margin-top: 28px; }
+.error svg { flex: none; margin-top: 3px; color: var(--fail); }
+.error b { display: block; color: var(--fail-text); font-weight: 700; }
+.error.ok svg, .error.ok b { color: var(--ink); }
+.error[hidden] { display: none; }
+.error + .google { margin-top: 32px; }
+.error:not([hidden]) + .google { margin-top: 20px; }
+
+.object { position: relative; }
+.object img { width: 100%; height: auto; }
+.object .red { position: absolute; inset: 0; opacity: 0; transition: opacity .35s; }
+.bad .object .red { opacity: 1; }
+.object img:first-child { transition: opacity .35s; }
+.bad .object img:first-child { opacity: 0; }
+.bad .object { animation: refuse .36s var(--out); }
+@keyframes refuse { 25% { transform: translateX(-9px); } 60% { transform: translateX(5px); } }
+.left > * { animation: rise .7s var(--out) backwards; }
+.left > :nth-child(2) { animation-delay: .08s; }
+.left > :nth-child(n+3) { animation-delay: .16s; }
+.object img:first-child { animation: rise .9s .1s var(--out) backwards; }
+@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
+
+@media (max-width: 860px) {
+  main { grid-template-columns: 1fr; align-content: center; padding: 8px 0 40px; }
+  .object { order: -1; width: min(78vw, 340px); margin: 0 0 4px -20px; }
+  h1 { font-size: clamp(36px, 10.5vw, 56px); }
+  .sub { margin-top: 14px; font-size: 16px; }
+  .google { max-width: none; margin-top: 26px; }
+}
+@media (max-height: 640px) and (max-width: 860px) { .object { width: 190px; } }
+@media (prefers-reduced-motion: reduce) { .wait { border-color: var(--ink); border-style: dotted; } }
+</style>
+</head>
+<body>
+<div class="wrap page">
+<header class="top"><a class="brand" href="login.html"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20M2 17h20" stroke="currentColor" stroke-width="4"/><path d="M13 2h5v20h-5z" fill="#e8390e"/></svg>batchman</a></header>
+<main>
+  <div class="left">
+    <h1>지난밤 배치,<br>다 돌았을까요?</h1>
+    <p class="sub">로그인하면 실행 결과와 멈춘 이유, 고치는 순서를 볼 수 있습니다.</p>
+    <div class="error" role="alert" hidden></div>
+    <button class="google" type="button">
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+      <span class="wait" aria-hidden="true"></span><span class="label" aria-live="polite"></span>
+    </button>
+  </div>
+  <div class="object" aria-hidden="true"><img src="assets/key.webp" alt="" width="1000" height="1000"><img class="red" src="assets/key-fail.webp" alt="" width="1000" height="1000"></div>
+</main>
+</div>
+<script>
+// 시안에서 상태를 보려면 주소 끝에 #loading, #signedout, #cancelled, #denied 를 붙인다.
+// 실제 앱에서는 버튼이 supabase.auth.signInWithOAuth({ provider: 'google' }) 를 부르고, 돌아온 주소의 오류로 상태를 정한다.
+const STATE = {
+  ready: { label: 'Google 계정으로 로그인' },
+  loading: { label: 'Google로 이동하는 중' },
+  signedout: { label: 'Google 계정으로 로그인', title: '로그아웃했습니다', body: '다시 보려면 로그인하세요.', ok: true },
+  cancelled: { label: 'Google 계정으로 로그인', title: '로그인을 마치지 못했습니다', body: 'Google 창을 닫았거나 연결이 끊겼습니다. 다시 시도해 주세요.' },
+  denied: { label: '다른 Google 계정으로 로그인', title: '이 계정은 들어올 수 없습니다', body: '허용된 계정으로 다시 로그인하거나 관리자에게 권한을 요청하세요.' },
+};
+const btn = document.querySelector('.google'), error = document.querySelector('.error');
+function show(name) {
+  const s = STATE[name] ?? STATE.ready;
+  document.body.dataset.state = name;
+  document.body.classList.toggle('bad', !!s.title && !s.ok);
+  document.querySelector('.label').textContent = s.label;
+  btn.setAttribute('aria-disabled', name === 'loading');
+  error.hidden = !s.title;
+  error.classList.toggle('ok', !!s.ok);
+  error.innerHTML = s.title ? `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="currentColor"/><path d="${s.ok ? 'M5 9.2l2.8 2.8L13 6.5' : 'M9 4.5v5M9 12.2v1.3'}" fill="none" stroke="#fff" stroke-width="2"/></svg><span><b>${s.title}</b>${s.body}</span>` : '';
+}
+const fromHash = () => show(location.hash.slice(1) || 'ready');
+btn.onclick = () => {
+  if (btn.getAttribute('aria-disabled') === 'true') return;
+  show('loading');
+  setTimeout(() => (location.href = 'index.html'), 1100);
+};
+addEventListener('hashchange', fromHash);
+addEventListener('pageshow', fromHash);
+fromHash();
+</script>
+</body>
+</html>

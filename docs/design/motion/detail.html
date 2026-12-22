@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실패 상세, batchman</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 7h20M2 17h20' stroke='%2317191b' stroke-width='4'/%3E%3Cpath d='M13 2h5v20h-5z' fill='%23e8390e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/joungkyun/font-d2coding@1.3.2/d2coding.css">
+<link rel="stylesheet" href="motion.css">
+<style>
+.top nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.top nav .t { white-space: pre; }
+.top nav svg { transition: transform .2s var(--out); }
+.top nav .prev:hover svg { transform: translateX(-3px); }
+.top nav .next:hover svg { transform: translateX(3px); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 0 56px; align-items: center; padding: 28px 0 20px; }
+.hero h1 { font-size: clamp(32px, 3.7vw, 54px); line-height: 1.14; }
+.hero > img { width: 100%; height: auto; margin: -20px 0; view-transition-name: object; }
+.meta { margin-bottom: 14px; color: var(--dim); }
+.meta b { color: var(--ink); font-weight: 600; }
+.why { margin-top: 20px; max-width: 40em; font-size: 17px; line-height: 1.7; }
+.why p + p { margin-top: 6px; }
+.solved { display: inline-block; margin-top: 18px; padding: 6px 12px; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 600; font-size: 14px; }
+
+.chip { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; margin: 0 2px; padding: 0; border: 0; border-radius: 50%; background: var(--fail-text); color: #fff; font: 700 12px/1 var(--ui); vertical-align: 2px; }
+.chip::after { content: ""; position: absolute; inset: -9px; }
+.chip:hover { background: var(--ink); }
+
+.count { margin-top: 8px; }
+.count .bar { display: flex; gap: 2px; height: 14px; border-radius: 3px; overflow: hidden; }
+.count i { min-width: 4px; background: var(--c); }
+.count ul { display: flex; flex-wrap: wrap; gap: 4px 36px; margin-top: 12px; }
+.count li { display: flex; align-items: baseline; gap: 8px; color: var(--dim); }
+.count li::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+.count b { font-size: 20px; letter-spacing: -.02em; color: var(--ink); }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 56px; padding-top: 52px; }
+.sub { margin-top: 4px; color: var(--dim); }
+.steps { margin-top: 22px; }
+.steps li { display: grid; grid-template-columns: 40px minmax(0, 1fr); padding: 20px 0; border-top: 1px solid var(--line); }
+.steps li:first-child { border-top-color: var(--ink); }
+.steps input { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; margin: 1px 0 0; border: 2px solid var(--ink); border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
+.steps input::before { content: ""; width: 12px; height: 7px; margin-top: -3px; border: solid #fff; border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg) scale(0); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+.steps input:checked { background: var(--ink); }
+.steps input:checked::before { transform: rotate(-45deg); }
+.steps input:disabled { border-color: #9aa1a8; cursor: not-allowed; }
+.steps label { font-size: 18px; font-weight: 700; letter-spacing: -.02em; line-height: 1.45; cursor: pointer; }
+.steps p { margin-top: 2px; }
+.cmd { position: relative; margin-top: 12px; border-radius: 6px; background: #dcdfe1; transition: opacity .25s; }
+.cmd pre { margin: 0; padding: 14px 92px 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.7 var(--mono); }
+.cmd .btn { position: absolute; top: 8px; right: 8px; min-height: 32px; padding: 0 12px; font-size: 13px; }
+.lock { display: flex; gap: 8px; margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--fail-text); }
+.lock svg { flex: none; margin-top: 4px; }
+.lock[hidden] { display: none; }
+li.off .cmd { opacity: .62; }
+.guess { padding: 18px 0 0; border-top: 1px solid var(--line); }
+.guess h3 { font-size: 15px; font-weight: 700; }
+.share { margin-top: 24px; }
+
+.tape { position: sticky; top: 16px; align-self: start; display: flex; flex-direction: column; height: min(760px, calc(100vh - 32px)); overflow: hidden; border-radius: 6px; background: var(--tape); color: #e3e6e8; --c: #e3e6e8; }
+.tape header { flex: none; padding: 18px 20px 6px; border-bottom: 1px solid #33383c; }
+.tape .line { display: flex; align-items: center; gap: 14px; }
+.tape h2 { color: #fff; font-size: 18px; }
+.tape .btn { min-height: 34px; margin-left: auto; padding: 0 12px; background: #e3e6e8; color: var(--ink); }
+.tape .btn:hover { background: #fff; }
+.tape :focus-visible { outline-color: #fff; }
+.read { font-size: 13px; color: #9aa1a8; }
+.strip { position: relative; height: 74px; margin-top: 30px; }
+.strip svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.strip .chip { position: absolute; top: -26px; margin-left: -11px; background: var(--fail); color: #17191b; }
+.strip .chip:hover { background: #fff; }
+.strip .chip::before { content: ""; position: absolute; top: 22px; left: 10px; width: 2px; height: 78px; background: var(--fail); }
+.strip .end { position: absolute; right: 0; bottom: 2px; font-size: 12px; color: #9aa1a8; }
+.now { position: absolute; top: 0; bottom: 0; left: calc(var(--p, 0) * 100%); width: 1px; background: #fff; }
+.tape input { width: calc(100% + 14px); margin: 0 -7px; }
+.rows { flex: 1; min-height: 0; overflow: auto; padding: 14px 0 40px; scrollbar-color: #4a5157 transparent; position: relative; }
+.row { display: grid; grid-template-columns: 46px 70px minmax(0, 1fr); padding: 1px 20px 1px 0; font: 13px/1.75 var(--mono); transition: opacity .2s, background .3s; }
+.row > i { padding-right: 14px; font-style: normal; text-align: right; color: #7d858c; }
+.row time { color: #9aa1a8; }
+.row p { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.row .at { padding-left: 2em; }
+.row em { font-style: normal; color: #9aa1a8; }
+.row.later { opacity: .28; }
+.row .ERROR, .row .cause { color: #ff7a55; }
+.row .WARN { color: #fff; font-weight: 700; }
+.row.ev { padding-top: 8px; padding-bottom: 10px; margin: 6px 0; background: #24282b; }
+.row.ev.on { background: #4a1c0d; }
+.note { grid-column: 3; display: flex; gap: 9px; margin-top: 6px; font: 500 14px/1.5 var(--ui); color: #fff; }
+.note .chip { flex: none; background: var(--fail); color: #17191b; margin: 0; }
+.tape details { margin: 4px 20px 4px 46px; }
+.tape summary { padding: 4px 10px; border-radius: 4px; background: #24282b; color: #b4bac0; font-size: 13px; cursor: pointer; }
+.tape summary:hover { color: #fff; }
+.tape details .row { margin-left: -46px; padding-right: 0; }
+
+.more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 56px; padding: 72px 0; }
+.more:not(:has(section + section)) { grid-template-columns: minmax(0, 1fr); }
+table { width: 100%; margin-top: 16px; border-collapse: collapse; }
+th, td { padding: 11px 12px 11px 0; text-align: left; border-bottom: 1px solid var(--line); font-weight: 400; }
+thead th { padding: 6px 12px 6px 0; font-size: 13px; color: var(--dim); border-bottom-color: var(--ink); }
+td.now-v { font-weight: 700; }
+tr.odd .now-v { color: var(--fail-text); }
+th:last-child, td:last-child { padding-right: 0; text-align: right; white-space: nowrap; }
+.past { margin-top: 16px; border-top: 1px solid var(--ink); }
+.past a { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+.past img { width: 56px; height: 56px; }
+.past b { display: block; font-weight: 600; }
+.past a:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.why .btn { margin-top: 22px; text-decoration: none; }
+
+@media (max-width: 1100px) {
+  .hero { grid-template-columns: minmax(0, 1fr) 260px; gap: 0 32px; }
+  .work, .more { grid-template-columns: minmax(0, 1fr); }
+  .tape { position: relative; top: 0; }
+}
+@media (max-width: 720px) {
+  .top { gap: 16px; }
+  .top .brand span, .top nav span span { display: none; }
+  .top .end { gap: 14px; }
+  .hero { grid-template-columns: 1fr; padding-top: 4px; }
+  .hero > img { order: -1; width: 210px; margin: -14px 0 -10px -26px; }
+  .why { font-size: 16px; }
+  .work { padding-top: 40px; gap: 48px; }
+  .steps li { grid-template-columns: 36px minmax(0, 1fr); }
+  .cmd { margin-left: -36px; }
+  .cmd pre { padding: 48px 14px 14px; }
+  .tape { height: 78vh; margin: 0 -20px; border-radius: 0; }
+  .row { grid-template-columns: 34px minmax(0, 1fr); padding-right: 16px; }
+  .row > i { padding-right: 8px; }
+  .row time { display: none; }
+  .note { grid-column: 2; }
+  .tape details { margin-left: 34px; }
+  .tape details .row { margin-left: -34px; }
+  .more { padding: 56px 0; gap: 48px; }
+  .past a { gap: 10px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="index.html" aria-label="batchman, 지난밤 실행으로"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20M2 17h20" stroke="currentColor" stroke-width="4"/><path d="M13 2h5v20h-5z" fill="#e8390e"/></svg><span>batchman</span></a>
+  <a href="index.html">지난밤 실행</a>
+  <nav class="end" aria-label="다른 실패"></nav>
+</header>
+<main></main>
+</div>
+
+<script src="sample-data.js"></script>
+<script src="app.js"></script>
+<script>
+const { object, day, still, TODAY } = APP;
+const { all, fmt, esc, clock } = BI;
+const $ = (s) => document.querySelector(s);
+const NUM = { a: 1, b: 2, c: 3 };
+const chip = (k) => `<button class="chip" data-go="${k}" aria-label="근거 ${NUM[k]} 로그 보기">${NUM[k]}</button>`;
+// 근거 번호가 다음 줄로 혼자 떨어지지 않게 앞말과 묶는다.
+const cite = (t) => esc(t).replace(/(\S+)\{([abc])\}/g, (_, w, k) => `<span class="keep">${w}${chip(k)}</span>`);
+
+const id = location.hash.slice(1);
+const f = all.find((x) => x.id === id) ?? all.find((x) => x.date === TODAY && !x.pending);
+const o = object(f.kind);
+document.title = `${f.title} 실패, batchman`;
+addEventListener('hashchange', () => { scrollTo(0, 0); location.reload(); });
+
+const order = [...all].reverse();
+const at = order.indexOf(f);
+const arrow = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const [prev, next] = [order[at - 1], order[at + 1]];
+$('nav').innerHTML = (prev ? `<a class="prev" href="#${prev.id}">${arrow('M14 8H2M7 3L2 8l5 5')}<span class="t">이전<span> 실패</span></span></a>` : '')
+  + (next ? `<a class="next" href="#${next.id}"><span class="t">다음<span> 실패</span></span>${arrow('M2 8h12M9 3l5 5-5 5')}</a>` : '');
+
+const hero = (body) => `<div class="hero"><div>
+  <p class="meta num"><b>${f.title}</b> ${day(f.date)} ${f.stopAt.slice(0, 5)}에 멈춤${f.exit ? `, 종료 코드 ${f.exit}` : ''}<br><span class="mono">${f.job}${f.step ? ` / ${f.step}` : ''}</span></p>
+  <h1>${esc(f.headline)}</h1>${body}</div><img src="${o.src}" alt="${o.alt}" width="1000" height="1000"></div>`;
+
+if (f.pending) {
+  $('main').innerHTML = hero(`<div class="why"><p>로그 ${fmt(f.lines)}줄에서 원인을 찾고 있습니다. 끝나면 이 화면에 원인과 조치 순서가 나옵니다. 그 전에는 재실행하지 마세요. 같은 이유로 또 멈출 수 있습니다.</p><a class="btn line" href="index.html">다른 실패 먼저 보기</a></div>`);
+} else {
+  view();
+}
+
+function view() {
+  const same = all.filter((x) => x !== f && x.kind === f.kind);
+  const parts = [[f.saved, '저장됨', 'var(--ink)'], [f.undone, '저장하다 되돌림', 'var(--fail)'], [f.unread, '처리 안 됨', '#b4bac0']].filter(([n]) => n);
+  $('main').innerHTML = hero(`<div class="why">${f.why.map((p) => `<p>${cite(p)}</p>`).join('')}</div>
+      ${f.resolvedAt ? `<p class="solved num">${f.resolvedAt}에 해결했습니다</p>` : ''}`) + `
+    <div class="count"><div class="bar" aria-hidden="true">${parts.map(([n, , c]) => `<i style="flex:${n} 0 0;--c:${c}"></i>`).join('')}</div>
+      <ul>${parts.map(([n, label, c]) => `<li style="--c:${c}">${label} <b class="num">${fmt(n)}건</b></li>`).join('')}</ul></div>
+    <div class="work">
+      <section aria-labelledby="g"><h2 id="g">조치 가이드</h2><p class="sub" id="left" aria-live="polite"></p>
+        <ol class="steps">${f.fix.map((s, i) => `<li><input type="checkbox" id="s${i}"${f.resolvedAt ? ' checked' : ''}><div>
+          <label for="s${i}">${esc(s.title)}</label><p>${esc(s.body)}</p>
+          ${s.rerun ? `<p class="lock"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M3 7V5a4 4 0 018 0v2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M1 7h12v8H1z" fill="currentColor"/></svg>${esc(f.rerun.text)}</p>` : ''}
+          <div class="cmd" data-code><pre><code>${esc(s.code)}</code></pre><button class="btn" data-copy>복사</button></div></div></li>`).join('')}</ol>
+        <div class="guess"><h3>로그로 확인하지 못한 점</h3><p>${esc(f.guess)}</p></div>
+        <div class="share" data-code><code hidden>${esc(handoff())}</code><button class="btn line" data-copy>담당자에게 보낼 내용 복사</button></div>
+      </section>
+      <section class="tape" aria-labelledby="l">
+        <header><div class="line"><div><h2 id="l">로그 근거</h2><p class="read num"></p></div><button class="btn" id="play">멈춘 순간 재생</button></div>
+          <div class="strip"></div><input type="range" min="0" step="0.1" aria-label="로그 시각"></header>
+        <div class="rows" tabindex="0" aria-label="로그"></div>
+      </section>
+    </div>
+    <div class="more">
+      ${f.checks.length ? `<section><h2>평소와 비교</h2><table class="num"><thead><tr><th>항목</th><th>이번</th><th>평소</th><th>판정</th></tr></thead><tbody>
+        ${f.checks.map((c) => `<tr class="${c.verdict === '이상' ? 'odd' : ''}"><th scope="row">${c.name}</th><td class="now-v">${c.now}</td><td class="dim">${c.usual}</td><td>${c.verdict}${(c.ev ?? []).map(chip).join('')}</td></tr>`).join('')}</tbody></table></section>` : ''}
+      <section><h2>같은 원인으로 멈춘 기록</h2>${same.length ? `<div class="past">${same.map((x) => `<a href="#${x.id}"><img src="${o.src}" alt=""><span><b>${x.title}</b><span class="dim num">${day(x.date)} ${x.stopAt.slice(0, 5)}</span></span><span class="dim num">${x.resolvedAt ? `${x.resolvedAt} 해결` : '조치 필요'}</span></a>`).join('')}</div>` : '<p class="sub">최근 14일 안에는 없습니다.</p>'}</section>
+    </div>`;
+  guide();
+  tape();
+}
+
+// 메신저나 이슈에 그대로 붙일 수 있는 글
+function handoff() {
+  return [`[${f.title}] ${f.headline}`, `${f.date} ${f.stopAt}, 실행 번호 ${f.id}, ${f.job}`, '',
+    ...f.why.map((w) => w.replace(/\{[abc]\}/g, '')), '',
+    ...f.fix.flatMap((s, i) => [`${i + 1}. ${s.title}`, s.body, '```', s.code, '```', '']),
+    `확인하지 못한 점: ${f.guess}`].join('\n');
+}
+
+// 앞 단계를 모두 체크해야 재실행 명령을 복사할 수 있다.
+function guide() {
+  const boxes = [...document.querySelectorAll('.steps input')];
+  const sync = () => {
+    boxes.forEach((b, i) => {
+      if (!f.fix[i].rerun) return;
+      const open = boxes.slice(0, i).every((x) => x.checked);
+      const li = b.closest('li');
+      if (!open) b.checked = false;
+      b.disabled = !open;
+      li.classList.toggle('off', !open);
+      li.querySelector('.btn').disabled = !open;
+      li.querySelector('.lock').hidden = open;
+    });
+    const n = boxes.filter((b) => b.checked).length;
+    $('#left').textContent = n === boxes.length ? '모든 단계를 마쳤습니다.' : n ? `${boxes.length}단계 중 ${n}단계를 마쳤습니다.` : `${boxes.length}단계입니다. 마친 단계를 체크하면 재실행 명령이 열립니다.`;
+  };
+  boxes.forEach((b) => (b.onchange = sync));
+  sync();
+}
+
+function tape() {
+  const T0 = -10, T1 = f.stopSec + 2, X = (s) => (s - T0) / (T1 - T0);
+  const box = $('.rows'), range = $('.tape input'), strip = $('.strip'), btn = $('#play');
+  const line = (r) => {
+    const ev = f.evidence.find((e) => e.key === r.ev);
+    const text = r.stack ? `<p class="${r.msg.startsWith(' ') ? 'at' : 'cause'}">${esc(r.msg.trim()).replace(/^at /, 'at\u00a0')}</p>`
+      : r.outside ? `<p><span class="ERROR">${r.outside}</span> ${esc(r.msg)}</p>`
+      : `<p><span class="${r.lv}">${r.lv}</span> <em>${esc(r.logger)}</em> ${esc(r.msg)}</p>`;
+    return `<div class="row${ev ? ' ev' : ''}" data-s="${r.sec}"${ev ? ` data-ev="${r.ev}"` : ''}><i>${r.n ?? ''}</i><time>${r.stack ? '' : r.time}</time>${text}
+      ${ev ? `<div class="note"><span class="chip">${NUM[r.ev]}</span><span><b>${ev.name}.</b> ${esc(ev.note)}</span></div>` : ''}</div>`;
+  };
+  box.innerHTML = f.log.map((r) => (r.fold ? `<details data-s="${r.lines[0].sec}"><summary>${r.fold}, ${r.lines.length}줄</summary>${r.lines.map(line).join('')}</details>` : line(r))).join('');
+
+  // 저장 누계가 멈춘 뒤 수평으로 이어지는 구간이 멈춤이다.
+  const Y = (n) => 70 - (n / f.total) * 64;
+  const pts = [[T0, 0], ...f.run, [T1, f.saved]].map(([s, n]) => `${(X(s) * 1000).toFixed(1)},${Y(n).toFixed(1)}`).join(' ');
+  // 시각이 가까운 근거 번호는 겹치지 않게 벌린다.
+  const width = strip.clientWidth;
+  const px = f.evidence.map((e) => X(e.row.sec) * width);
+  px[px.length - 1] = Math.min(px[px.length - 1], width - 11);
+  for (let i = px.length - 2; i >= 0; i--) px[i] = Math.min(px[i], px[i + 1] - 26);
+  strip.innerHTML = `<svg viewBox="0 0 1000 74" preserveAspectRatio="none" role="img" aria-label="저장 누계. ${fmt(f.saved)}건에서 멈췄습니다.">
+      <path d="M0 70H1000" stroke="#33383c" vector-effect="non-scaling-stroke"/>
+      <polyline points="${pts}" fill="none" stroke="#5b6167" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <polyline class="gone" points="${pts}" fill="none" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="now"></div>
+    ${f.evidence.map((e, i) => `<button class="chip" data-go="${e.key}" style="left:${px[i]}px" aria-label="근거 ${NUM[e.key]}, ${e.name}">${NUM[e.key]}</button>`).join('')}`;
+
+  const rows = [...box.querySelectorAll('.row')];
+  const stops = [...box.children];
+  range.min = T0; range.max = T1;
+  const mid = (el) => el.offsetTop - box.clientHeight / 2 + Math.min(el.offsetHeight, box.clientHeight) / 2;
+  function seek(s, el, go = 'auto') {
+    range.value = s;
+    range.setAttribute('aria-valuetext', clock(f.stepAt, s));
+    strip.style.setProperty('--p', X(s));
+    $('.gone').style.clipPath = `inset(-4px ${(1 - X(s)) * 100}% -4px 0)`;
+    const saved = f.run.filter(([t]) => t <= s).at(-1)?.[1] ?? 0;
+    $('.read').textContent = `${clock(f.stepAt, s)}, ${fmt(f.total)}건 중 ${fmt(saved)}건 저장`;
+    rows.forEach((r) => { r.classList.toggle('later', +r.dataset.s > s + .05); r.classList.toggle('on', r === el); });
+    const target = el ?? stops.filter((r) => +r.dataset.s <= s + .05).at(-1) ?? stops[0];
+    box.scrollTo({ top: mid(target), behavior: go });
+  }
+  const evRow = (k) => box.querySelector(`[data-ev="${k}"]`);
+  const root = f.evidence.at(-1);
+  let raf = 0;
+  const halt = () => { cancelAnimationFrame(raf); raf = 0; };
+  const finish = () => { halt(); seek(root.row.sec, evRow(root.key), still ? 'auto' : 'smooth'); };
+  function play() {
+    halt();
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, now - t0) / 2600), e = 1 - (1 - t) ** 3;
+      if (t === 1) return finish();
+      seek(T0 + (root.row.sec - T0) * e);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  }
+  btn.onclick = () => (still ? finish() : play());
+  range.oninput = () => { halt(); seek(+range.value); };
+  box.addEventListener('wheel', halt, { passive: true });
+  box.addEventListener('pointerdown', halt);
+  document.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-go]')?.dataset.go;
+    if (!k) return;
+    halt();
+    const row = evRow(k), tapeBox = $('.tape').getBoundingClientRect();
+    seek(+row.dataset.s, row, still ? 'auto' : 'smooth');
+    if (tapeBox.top < 0 || tapeBox.top > innerHeight * .4) $('.tape').scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+  });
+  if (still) finish(); else { seek(T0); setTimeout(play, 400); }
+}
+</script>
+</body>
+</html>

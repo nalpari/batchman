@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지난밤 실행, batchman</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 7h20M2 17h20' stroke='%2317191b' stroke-width='4'/%3E%3Cpath d='M13 2h5v20h-5z' fill='%23e8390e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/joungkyun/font-d2coding@1.3.2/d2coding.css">
+<link rel="stylesheet" href="motion.css">
+<style>
+.lead { display: flex; align-items: end; justify-content: space-between; gap: 48px; padding: 36px 0 28px; }
+.lead h1 { font-size: clamp(36px, 4.7vw, 68px); line-height: 1.06; }
+.lead h1 em { font-style: normal; color: var(--fail-text); }
+.lead p { max-width: 25em; color: var(--dim); font-size: 16px; }
+
+.night { --name: 178px; position: relative; }
+.lane { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); align-items: center; height: 22px; font-size: 13px; }
+.lane > span { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane .track { position: relative; height: 100%; border-bottom: 1px solid #dcdfe1; }
+.lane i { position: absolute; top: 5px; height: 12px; min-width: 3px; border-radius: 1px; background: var(--run); opacity: .16; transition: opacity .25s; }
+.lane i.on { opacity: 1; }
+.lane.bad { height: 66px; }
+.lane.bad > span { color: var(--ink); font-weight: 700; font-size: 14px; }
+.lane.bad i { top: 10px; height: 46px; min-width: 4px; background: var(--fail); }
+.lane .plan { position: absolute; right: calc(100% * 20 / 540 + 8px); top: 0; font-size: 12px; line-height: 22px; color: var(--dim); }
+.stop { position: absolute; top: 0; display: flex; align-items: center; height: 66px; margin-left: 4px; text-decoration: none; white-space: nowrap; }
+.stop img { width: 84px; height: 84px; margin: -14px 0 -4px; }
+.stop b { display: block; font-size: 14px; line-height: 1.4; }
+.stop small { display: block; font-size: 13px; line-height: 1.4; color: var(--dim); }
+.stop:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.stop img, .stop span { opacity: 0; transition: opacity .15s, transform .15s; }
+.stop img { transform: translateY(-26px); }
+.stop span { transform: translateX(-6px); }
+.stop.on img { opacity: 1; transform: none; transition: opacity .12s, transform .5s cubic-bezier(.34, 1.56, .64, 1); }
+.stop.on span { opacity: 1; transform: none; transition: opacity .3s .16s, transform .4s .16s var(--out); }
+.head { position: absolute; z-index: 2; left: calc(var(--name) + (100% - var(--name)) * var(--p, 1)); top: 0; bottom: 74px; width: 1px; background: var(--ink); pointer-events: none; }
+.hours { position: relative; height: 24px; margin-left: var(--name); font-size: 12px; color: var(--dim); }
+.hours span { position: absolute; transform: translateX(-50%); }
+.hours span:first-child { transform: none; }
+.hours span:last-child { transform: translateX(-100%); }
+.play { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); align-items: center; height: 50px; }
+.play > div { display: flex; align-items: center; gap: 14px; }
+.play .btn { width: 40px; padding: 0; }
+.play output { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+.play input { width: calc(100% + 14px); margin: 0 -7px; }
+.tip { position: absolute; z-index: 5; padding: 6px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; line-height: 1.45; white-space: nowrap; pointer-events: none; transform: translate(-50%, calc(-100% - 8px)); }
+.tip[hidden] { display: none; }
+
+section { padding-top: 88px; }
+.todo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 32px; margin-top: 8px; }
+.todo a { display: flex; flex-direction: column; text-decoration: none; }
+.todo img { width: 100%; max-width: 320px; height: auto; margin: -14px auto -10px; transition: transform .5s var(--out); }
+.todo a:hover img { transform: translateY(-8px); }
+.todo time { font-size: 14px; color: var(--dim); }
+.todo h3 { margin-top: 2px; min-height: 2.76em; font-size: 20px; line-height: 1.38; font-weight: 700; letter-spacing: -.025em; text-wrap: balance; }
+.todo a:hover h3 { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.todo dl { padding-top: 18px; font-size: 14px; }
+.todo dt { color: var(--dim); font-size: 13px; }
+.todo dd { font-weight: 600; }
+.todo dd + dt { margin-top: 8px; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px 32px; }
+.bar p { margin-top: 4px; color: var(--dim); }
+.tools { display: flex; gap: 8px; }
+.tools button { min-height: 40px; padding: 0 14px; border: 0; border-radius: 6px; background: none; font-weight: 600; font-size: 14px; }
+.tools button:hover { background: #dcdfe1; }
+.tools [aria-pressed=true], .tools [aria-pressed=true]:hover { background: var(--ink); color: #fff; }
+.tools input { width: 220px; min-height: 40px; padding: 0 12px; border: 1px solid #8b9299; border-radius: 6px; background: none; }
+.tools input::placeholder { color: var(--dim); }
+table { width: 100%; margin-top: 20px; border-collapse: collapse; font-size: 15px; }
+th { padding: 8px 16px 8px 0; font-weight: 500; font-size: 13px; color: var(--dim); text-align: left; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+td b { display: block; font-weight: 600; line-height: 1.4; }
+td .mono { font-size: 12.5px; color: var(--dim); }
+td small { display: block; font-size: 13px; color: var(--dim); line-height: 1.4; }
+th:last-child, td:last-child { padding-right: 0; text-align: right; }
+.days { display: flex; gap: 2px; }
+.days > * { width: 14px; height: 22px; background: #cdd2d5; border-radius: 2px; }
+.days a { background: var(--fail); }
+.days a.done { background: none; box-shadow: inset 0 0 0 2px var(--fail); }
+.days a:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+.days .none { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.state a { font-weight: 700; color: var(--fail-text); text-underline-offset: 4px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 16px 0 72px; font-size: 13px; color: var(--dim); }
+.key span { display: flex; align-items: center; gap: 7px; }
+.key .days > * { height: 14px; }
+.empty { padding: 36px 0; color: var(--dim); }
+
+@media (max-width: 1100px) {
+  .todo { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 32px; }
+  .lead { flex-direction: column; align-items: start; gap: 12px; }
+  td, th { padding-right: 10px; }
+  .days > * { width: 9px; }
+}
+@media (max-width: 720px) {
+  .lead { padding: 28px 0 20px; }
+  .night { --name: 104px; }
+  .lane { font-size: 12px; }
+  .lane.bad { height: 56px; }
+  .lane.bad > span { font-size: 13px; white-space: normal; line-height: 1.3; padding-right: 8px; }
+  .lane.bad i { height: 36px; }
+  .stop { height: 56px; margin-left: 0; }
+  .stop img { width: 64px; height: 64px; margin: -8px 0 0; }
+  .stop span { display: none; }
+  .hours span:nth-child(even) { display: none; }
+  .play > div { gap: 8px; }
+  .play output { font-size: 16px; }
+  section { padding-top: 60px; }
+  .todo { grid-template-columns: 1fr; gap: 0; margin-top: 12px; }
+  .todo a { display: grid; grid-template-columns: 88px 1fr; gap: 0 16px; padding: 18px 0; border-top: 1px solid var(--line); }
+  .todo img { grid-row: 1 / 4; width: 96px; margin: 0 0 0 -8px; }
+  .todo h3 { min-height: 0; font-size: 18px; }
+  .todo dl { padding-top: 10px; }
+  .tools { flex-wrap: wrap; }
+  .tools input { width: 100%; font-size: 16px; }
+  .opt { display: none; }
+  td { white-space: normal; padding-right: 10px; }
+  td .mono { display: none; }
+  .days { gap: 1px; }
+  .days > * { width: 7px; }
+  .key .days > * { width: 14px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="index.html"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20M2 17h20" stroke="currentColor" stroke-width="4"/><path d="M13 2h5v20h-5z" fill="#e8390e"/></svg>batchman</a>
+  <span class="end dim num">12월 22일 화요일 08:40</span>
+</header>
+
+<main>
+  <div class="lead"><h1></h1><p></p></div>
+  <div class="night" role="group" aria-label="지난밤 실행 도표. 같은 내용을 아래 배치별 실행 내역 표에서 볼 수 있습니다.">
+    <div class="head"></div>
+    <div class="lanes"></div>
+    <div class="hours num" aria-hidden="true"></div>
+    <div class="play">
+      <div><button class="btn" aria-label="지난밤 다시 재생"></button><output class="num"></output></div>
+      <input type="range" min="0" max="540" step="1" aria-label="볼 시각">
+    </div>
+    <div class="tip num" hidden></div>
+  </div>
+
+  <section aria-labelledby="t1">
+    <h2 id="t1"></h2>
+    <div class="todo"></div>
+  </section>
+
+  <section aria-labelledby="t2">
+    <div class="bar">
+      <div><h2 id="t2">배치별 실행 내역</h2><p class="again"></p></div>
+      <div class="tools">
+        <button data-f="all" aria-pressed="true">전체</button><button data-f="bad" aria-pressed="false">멈춤</button><button data-f="ok" aria-pressed="false">정상</button>
+        <input type="search" placeholder="배치 이름" aria-label="배치 이름으로 찾기">
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>배치</th><th class="opt">일정</th><th class="opt">지난밤 실행</th><th class="opt">마지막에 걸린 시간</th><th>최근 14일</th><th>상태</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="empty" hidden>맞는 배치가 없습니다. 이름을 줄이거나 전체를 눌러 보세요.</p>
+    <div class="key">
+      <span><i class="days"><i></i></i>정상</span>
+      <span><i class="days"><a class="done"></a></i>멈췄다가 해결</span>
+      <span><i class="days"><a></a></i>멈춤, 조치 필요</span>
+      <span><i class="days"><i class="none"></i></i>실행 전</span>
+    </div>
+  </section>
+</main>
+</div>
+
+<script src="sample-data.js"></script>
+<script src="app.js"></script>
+<script>
+const { NOW, object, hm, span, day, jobs, fails, total, still } = APP;
+const { esc } = BI;
+const $ = (s) => document.querySelector(s);
+const END = 540;
+const pct = (m) => `${(m / END) * 100}%`;
+const KO = ['', '한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
+const ko = (n) => KO[n] ?? n;
+const ready = fails.filter((f) => !f.pending).length;
+const waiting = fails.length - ready;
+
+$('h1').innerHTML = `지난밤 배치 <em>${ko(fails.length)} 개</em>가<br>멈췄습니다`;
+$('.lead p').innerHTML = `${total}번 실행해서 ${total - fails.length}번은 끝까지 돌았습니다. 멈춘 것 가운데 <span class="keep">${ko(ready)} 건은</span> 원인을 찾았고${waiting ? `, <span class="keep">${ko(waiting)} 건은</span> 로그를 읽는 중입니다` : '습니다'}.`;
+
+// 지난밤 도표
+$('.lanes').innerHTML = jobs.map((j, n) => `
+  <div class="lane${j.fail ? ' bad' : ''}" data-n="${n}"><span>${j.title}</span><div class="track">
+    ${j.runs.map((r) => `<i data-at="${r.at}" style="left:${pct(r.at)};width:${pct(r.dur)}"></i>`).join('')}
+    ${j.runs.length ? '' : '<span class="plan">09:00 예정</span>'}
+    ${j.fail ? `<a class="stop" data-at="${j.fail.stopMin}" style="left:${pct(j.fail.stopMin)}" href="detail.html#${j.fail.id}"><img src="${object(j.fail.kind).src}" alt=""><span><b class="num">${j.fail.stopAt.slice(0, 5)} ${j.fail.kind}</b><small>${esc(j.fail.short)}</small></span></a>` : ''}
+  </div></div>`).join('');
+$('.hours').innerHTML = Array.from({ length: 10 }, (_, h) => `<span style="left:${pct(h * 60)}">${hm(h * 60)}</span>`).join('');
+
+const night = $('.night'), range = $('.play input'), out = $('.play output'), btn = $('.play .btn'), tip = $('.tip');
+const marks = [...document.querySelectorAll('.lanes [data-at]')];
+const ICON = { play: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 0l11 7-11 7z" fill="currentColor"/></svg>', stop: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1h3v12H2zM9 1h3v12H9z" fill="currentColor"/></svg>' };
+let raf = 0;
+function seek(t) {
+  range.value = t;
+  range.setAttribute('aria-valuetext', hm(t));
+  out.textContent = hm(t);
+  night.style.setProperty('--p', t / END);
+  for (const m of marks) m.classList.toggle('on', +m.dataset.at <= t);
+}
+function halt() { cancelAnimationFrame(raf); raf = 0; btn.innerHTML = ICON.play; btn.setAttribute('aria-label', '지난밤 다시 재생'); }
+function play() {
+  const from = +range.value >= NOW ? 0 : +range.value;
+  const t0 = performance.now();
+  btn.innerHTML = ICON.stop; btn.setAttribute('aria-label', '멈춤');
+  const step = (now) => {
+    const t = Math.min(NOW, from + Math.max(0, now - t0) / 3600 * NOW);
+    seek(t);
+    if (t < NOW) raf = requestAnimationFrame(step); else halt();
+  };
+  raf = requestAnimationFrame(step);
+}
+btn.onclick = () => (raf ? halt() : play());
+range.oninput = () => { halt(); seek(Math.min(NOW, +range.value)); };
+halt();
+if (still) seek(NOW); else { seek(0); setTimeout(play, 250); }
+
+// 막대가 가늘어서 가장 가까운 실행을 찾아 보여 준다.
+$('.lanes').addEventListener('pointermove', (e) => {
+  const track = e.target.closest('.lane')?.querySelector('.track');
+  if (!track || e.target.closest('.stop')) return (tip.hidden = true);
+  const box = track.getBoundingClientRect(), me = night.getBoundingClientRect();
+  const j = jobs[track.parentNode.dataset.n];
+  const at = ((e.clientX - box.left) / box.width) * END;
+  const gap = (r) => Math.max(r.at - at, at - r.at - r.dur, 0);
+  const r = [...j.runs].sort((a, b) => gap(a) - gap(b))[0];
+  if (!r || gap(r) * box.width / END > 12) return (tip.hidden = true);
+  tip.innerHTML = `${hm(r.at)} 시작, ${span(r.dur)}${r.fail ? ' 만에 멈춤' : ''}`;
+  tip.hidden = false;
+  tip.style.left = `${box.left - me.left + ((r.at + r.dur / 2) / END) * box.width}px`;
+  tip.style.top = `${box.top - me.top}px`;
+});
+$('.lanes').addEventListener('pointerleave', () => (tip.hidden = true));
+
+// 조치할 실패
+$('#t1').textContent = `조치할 실패 ${fails.length}건`;
+$('.todo').innerHTML = fails.map((f) => {
+  const o = object(f.kind);
+  return `<a href="detail.html#${f.id}"><img src="${o.src}" alt="${o.alt}" width="1000" height="1000">
+    <time class="num">${f.stopAt.slice(0, 5)} ${f.title}</time><h3>${esc(f.headline)}</h3>
+    <dl>${f.pending ? '<dt>지금 할 일</dt><dd>분석이 끝날 때까지 기다리기</dd>' : `<dt>먼저 할 일</dt><dd>${esc(f.fix[0].title)}</dd><dt>재실행</dt><dd>${esc(f.rerun.label)}</dd>`}</dl></a>`;
+}).join('');
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('a[href^="detail"]')?.querySelector('img');
+  if (img) img.style.viewTransitionName = 'object';
+});
+addEventListener('pageshow', () => document.querySelectorAll('img').forEach((i) => (i.style.viewTransitionName = '')));
+
+// 배치별 실행 내역
+const often = jobs.map((j) => ({ j, n: j.past.filter((p) => p.fail).length })).filter((x) => x.n > 1).sort((a, b) => b.n - a.n);
+$('.again').textContent = `14일 동안 두 번 넘게 멈춘 배치: ${often.map(({ j, n }) => `${j.title} ${n}번`).join(', ')}`.replace('두 번 넘게', '두 번 이상');
+let filter = 'all';
+function table() {
+  const q = $('.tools input').value.trim().toLowerCase();
+  const rows = jobs.filter((j) => (filter === 'all' || (filter === 'bad') === !!j.fail) && `${j.title} ${j.job}`.toLowerCase().includes(q)).sort((a, b) => !!b.fail - !!a.fail);
+  $('tbody').innerHTML = rows.map((j) => {
+    const last = j.runs.at(-1);
+    return `<tr><td><b>${j.title}</b><span class="mono">${j.job}</span></td><td class="opt num">${j.when}</td>
+      <td class="opt num">${j.runs.length ? `${j.runs.length}번` : '-'}</td>
+      <td class="opt num">${last ? `${span(last.dur)}${j.fail ? ' 만에 멈춤' : ''}` : '-'}<small>평소 ${span(j.usual)}</small></td>
+      <td><div class="days">${j.past.map((p) => p.fail
+        ? `<a href="detail.html#${p.fail.id}" class="${p.fail.resolvedAt ? 'done' : ''}" title="${day(p.date)} ${p.fail.kind}" aria-label="${day(p.date)} ${p.fail.kind}${p.fail.resolvedAt ? ', 해결됨' : ', 조치 필요'}"></a>`
+        : `<i class="${p.date === APP.TODAY && !last ? 'none' : ''}" title="${day(p.date)} ${p.date === APP.TODAY && !last ? '실행 전' : '정상'}"></i>`).join('')}</div></td>
+      <td class="state">${j.fail ? `<a href="detail.html#${j.fail.id}">${j.fail.pending ? '분석 중' : '조치 보기'}</a>` : last ? '정상' : '09:00 예정'}</td></tr>`;
+  }).join('');
+  $('table').hidden = !rows.length;
+  $('.empty').hidden = !!rows.length;
+}
+$('.tools').addEventListener('click', (e) => {
+  if (!e.target.dataset.f) return;
+  filter = e.target.dataset.f;
+  document.querySelectorAll('.tools button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+  table();
+});
+$('.tools input').oninput = table;
+table();
+</script>
+</body>
+</html>
