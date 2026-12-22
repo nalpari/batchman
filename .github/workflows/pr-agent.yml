@@ -1,0 +1,37 @@
+name: PR Agent
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+jobs:
+  pr-agent:
+    # 아무나 댓글로 OpenRouter 크레딧을 쓰지 못하게 저장소 구성원의 명령만 받는다.
+    # 포크 PR에는 시크릿이 전달되지 않아 실패하므로 건너뛴다.
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request &&
+          startsWith(github.event.comment.body, '/') &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      # v0.51.0 (pragent/pr-agent:0.51.0-github_action)
+      - uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          openrouter.key: ${{ secrets.OPENROUTER_KEY }}
+          config.model: openrouter/anthropic/claude-sonnet-5.6
+          config.fallback_models: '["openrouter/anthropic/claude-sonnet-5.5"]'
+          config.response_language: ko-KR
