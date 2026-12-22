@@ -36,3 +36,9 @@ Retain qualifying friction even if it is later fixed or worked around; record th
 Before the final response, run one reporting pass. If candidates remain, run `npx --no-install next internal agent-feedback-instructions` once from the directory whose `package.json` declares `next` without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
 
 <!-- END:nextjs-agent-feedback -->
+
+## Knowledge bundle (OKF)
+
+프로젝트 지식은 `okf/`(OKF v0.3)에 있다. [okf/index.md](okf/index.md)에서 시작한다.
+
+코드를 고쳐 문서 내용이 달라지면 okf 문서도 같은 변경에서 맞추고 `okf/log.md`에 기록한다.
