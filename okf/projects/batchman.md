@@ -19,11 +19,12 @@ sources:
 
 # 개요
 
-`create-next-app`으로 만든 초기 상태의 웹 앱이다. 화면은 기본 페이지(`/`) 하나뿐이고, 서비스 목적과 도메인은 아직 문서화하지 않았다.
+배치 실행과 실패 원인을 보는 웹 앱이다. 지금은 로그인(`/login`)과 로그인 뒤의 임시 화면(`/`)만 있다. 로그인은 [로그인과 접근 확인](../development/auth.md)을 따른다.
 
 - Next.js 16.5 (App Router, `src/app`), React 19.3, Tailwind CSS v4, TypeScript[^package-json]
 - React Compiler, Cache Components, Partial Prefetching 활성[^next-config]
 - import 별칭: `@/*` → `src/*`
+- 색과 글꼴 토큰은 `src/app/globals.css`에 있고, `docs/design/motion/motion.css`에서 옮겼다. SUIT 글꼴은 jsDelivr에서 불러온다.
 
 # 명령
 

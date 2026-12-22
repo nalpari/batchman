@@ -1,7 +1,7 @@
 ---
 okf_version: "0.3"
 title: batchman
-description: batchman 저장소의 프로젝트 지식. 기술 구성, 명령, 클라이언트 상태 규칙, 자동 리뷰 설정을 확인할 때 쓴다.
+description: batchman 저장소의 프로젝트 지식. 기술 구성, 명령, 로그인, 클라이언트 상태 규칙, 자동 리뷰 설정을 확인할 때 쓴다.
 ---
 
 # Projects
@@ -10,4 +10,5 @@ description: batchman 저장소의 프로젝트 지식. 기술 구성, 명령, �
 
 # Development
 
+* [로그인과 접근 확인](development/auth.md) - Supabase Google 로그인의 흐름, 파일별 역할, 허용 목록 확인과 세션 규칙.
 * [클라이언트 상태 규칙](development/client-state.md) - useState, zustand, React Context 중 무엇을 쓸지 고르는 기준과 각각의 작성 규칙.
