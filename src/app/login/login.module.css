@@ -1,0 +1,46 @@
+/* docs/design/motion/login.html에서 옮겼다. */
+.page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: center; gap: 0 40px; padding: 24px 0 56px; }
+.main h1 { font-size: clamp(38px, 5.2vw, 76px); line-height: 1.06; }
+.sub { margin-top: 20px; max-width: 24em; font-size: 17px; line-height: 1.7; color: var(--dim); text-wrap: balance; }
+
+/* 배경, 테두리, 글자색, G 로고 색은 구글 로그인 버튼의 밝은 테마 값이다. 바꾸지 않는다. */
+.google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 360px; height: 52px; margin-top: 32px; padding: 0 20px; border: 1px solid #747775; border-radius: 6px; background: #fff; color: #1f1f1f; font: 500 16px/20px var(--font-roboto), var(--ui); transition: background .2s; }
+.google:hover { background: #f2f3f4; }
+.google:active { transform: scale(.985); }
+.google[aria-disabled=true] { cursor: progress; background: #fff; transform: none; }
+.google svg { flex: none; }
+.wait { display: none; width: 20px; height: 20px; border: 2.5px solid #cfd3d6; border-top-color: var(--ink); border-radius: 50%; animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.main[data-state=loading] .google svg { display: none; }
+.main[data-state=loading] .wait { display: block; }
+.error { text-wrap: pretty; display: flex; gap: 10px; max-width: 26em; margin-top: 28px; }
+.error svg { flex: none; margin-top: 3px; color: var(--fail); }
+.error b { display: block; color: var(--fail-text); font-weight: 700; }
+.ok svg, .ok b { color: var(--ink); }
+.error[hidden] { display: none; }
+.error:not([hidden]) + .google { margin-top: 20px; }
+
+.object { position: relative; }
+.object img { width: 100%; height: auto; }
+.object .red { position: absolute; inset: 0; opacity: 0; transition: opacity .35s; }
+.bad .object .red { opacity: 1; }
+.object img:first-child { transition: opacity .35s; }
+.bad .object img:first-child { opacity: 0; }
+.bad .object { animation: refuse .36s var(--out); }
+@keyframes refuse { 25% { transform: translateX(-9px); } 60% { transform: translateX(5px); } }
+.left > * { animation: rise .7s var(--out) backwards; }
+.left > :nth-child(2) { animation-delay: .08s; }
+.left > :nth-child(n+3) { animation-delay: .16s; }
+.object img:first-child { animation: rise .9s .1s var(--out) backwards; }
+@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
+
+@media (max-width: 860px) {
+  .main { grid-template-columns: 1fr; align-content: center; padding: 8px 0 40px; }
+  .object { order: -1; width: min(78vw, 340px); margin: 0 0 4px -20px; }
+  .main h1 { font-size: clamp(36px, 10.5vw, 56px); }
+  .sub { margin-top: 14px; font-size: 16px; }
+  .google { max-width: none; }
+}
+@media (max-height: 640px) and (max-width: 860px) { .object { width: 190px; } }
+@media (prefers-reduced-motion: reduce) { .wait { border-color: var(--ink); border-style: dotted; } }

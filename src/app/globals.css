@@ -1,26 +1,49 @@
 @import "tailwindcss";
 
+/* 토큰과 공용 스타일은 docs/design/motion/motion.css에서 옮겼다. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #e9ebec;
+  --ink: #17191b;
+  --dim: #5b6167;
+  --line: #cfd3d6;
+  --run: #8b9299;
+  --fail: #e8390e;
+  --fail-text: #c22d05;
+  --tape: #17191b;
+  --ui: "SUIT Variable", "Apple SD Gothic Neo", sans-serif;
+  --mono: "D2 coding", D2Coding, ui-monospace, Menlo, monospace;
+  --out: cubic-bezier(.22, 1, .36, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --font-sans: var(--ui);
+  --font-mono: var(--mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+@layer base {
+  html { background: var(--bg); }
+  body { color: var(--ink); font: 450 15px/1.6 var(--ui); word-break: keep-all; -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--ink); color: #fff; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 3px; }
+  button { cursor: pointer; }
+  h1 { font-weight: 700; letter-spacing: -.035em; text-wrap: balance; }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .wrap { max-width: 1440px; margin: auto; padding: 0 48px; }
+  .dim { color: var(--dim); }
+  .top { display: flex; align-items: center; gap: 28px; height: 60px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 600; font-size: 14px; white-space: nowrap; transition: background .2s, opacity .25s; }
+  .btn:hover { background: #3a3f44; }
+  .btn:active { transform: scale(.97); }
+  .btn.line { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px #9aa1a8; }
+  .btn.line:hover { box-shadow: inset 0 0 0 1px var(--ink); }
+  @media (max-width: 720px) { .wrap { padding: 0 20px; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
