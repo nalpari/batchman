@@ -18,10 +18,19 @@ const store = {
   saveEcsRuns: vi.fn<Store["saveEcsRuns"]>(),
   addMissingRuns: vi.fn<Store["addMissingRuns"]>(),
   resolveRuns: vi.fn<Store["resolveRuns"]>(),
-  unknownTaskIds: vi.fn<Store["unknownTaskIds"]>(),
+  unknownRuns: vi.fn<Store["unknownRuns"]>(),
   markCollected: vi.fn<Store["markCollected"]>(),
   markFailed: vi.fn<Store["markFailed"]>(),
 };
+
+const log = (id: string, message: string, minutes = 0) => ({
+  logStreamName: `p/app/${id}`,
+  timestamp: minutesAgo(minutes).getTime(),
+  message,
+});
+const BOOT = "using Java";
+const COMPLETED =
+  "completed with the following parameters: [{}] and the following status: [COMPLETED]";
 
 const added = () =>
   store.addMissingRuns.mock.calls.flatMap(([runs]) => runs.map((r) => `${r.task_id}:${r.status}`));
@@ -36,13 +45,9 @@ beforeEach(() => {
     missing: [],
   });
   aws.logEvents.mockResolvedValue(
-    ["running", "done", "stopping", "old"].map((id) => ({
-      logStreamName: `p/app/${id}`,
-      timestamp: NOW.getTime(),
-      message: "using Java",
-    })),
+    ["running", "done", "stopping", "old"].flatMap((id) => [log(id, BOOT, 1), log(id, COMPLETED)]),
   );
-  store.unknownTaskIds.mockResolvedValue([]);
+  store.unknownRuns.mockResolvedValue(new Map());
   store.markFailed.mockResolvedValue();
 });
 
@@ -61,7 +66,7 @@ test.each([
   store.lastCollectedAt.mockResolvedValue(last);
   await collectAll([env("qa")], aws, store, NOW);
   expect(aws.logEvents).toHaveBeenCalledWith(env("qa"), minutesAgo(24 * 60), NOW);
-  expect(added()).toEqual(["old:FAILED"]);
+  expect(added()).toEqual(["old:SUCCEEDED"]);
 });
 
 test("상세를 읽지 못한 태스크는 결과를 모른다고 남긴 뒤 로그에서 찾은 결과로 바꾼다", async () => {
@@ -96,16 +101,69 @@ test.each([
 
 test("결과를 모르던 태스크가 ECS에서 사라져도 로그가 생기면 결과를 채운다", async () => {
   store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
-  store.unknownTaskIds.mockResolvedValue(["old", "gone"]);
+  store.unknownRuns.mockResolvedValue(
+    new Map([
+      ["old", minutesAgo(10)],
+      ["gone", minutesAgo(10)],
+    ]),
+  );
   aws.stoppedTasks.mockResolvedValue({ tasks: [], missing: [] });
   await collectAll([env("qa")], aws, store, NOW);
   expect(store.resolveRuns.mock.calls[0][0].map((r) => r.task_id)).toEqual(["old"]);
-  expect(added()).not.toContain("old:FAILED");
+  expect(added()).not.toContain("old:SUCCEEDED");
+});
+
+test.each([
+  ["방금 시작했으면", 1, null, "UNKNOWN"],
+  ["마지막 줄에서 15분까지는", 15, null, "UNKNOWN"],
+  ["마지막 줄에서 15분이 넘으면", 16, null, "FAILED"],
+  ["오래 돌았어도 방금 끝난 것을 알았으면", 120, 10, "UNKNOWN"],
+  ["끝난 것을 안 지 15분이 넘으면", 120, 16, "FAILED"],
+])("끝났다는 줄이 없을 때 %s %#", async (_, lastLine, noticed, status) => {
+  store.lastCollectedAt.mockResolvedValue(null);
+  aws.logEvents.mockResolvedValue([log("cut", BOOT, lastLine)]);
+  if (noticed) store.unknownRuns.mockResolvedValue(new Map([["cut", minutesAgo(noticed)]]));
+  await collectAll([env("qa")], aws, store, NOW);
+  const saved = [store.resolveRuns, store.addMissingRuns].flatMap((save) =>
+    save.mock.calls.flatMap(([runs]) => runs.map((r) => r.status)),
+  );
+  // 이미 결과를 모른다고 남긴 실행은 그대로 둔다.
+  expect(saved).toEqual(noticed && status === "UNKNOWN" ? [] : [status]);
+});
+
+test("완료 줄이 다음 수집에 도착하면 성공으로 바꾼다", async () => {
+  const runs = new Map<string, { status: string; stopped_at: string }>();
+  store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
+  store.unknownRuns.mockImplementation(
+    async () =>
+      new Map(
+        [...runs].filter(([, r]) => r.status === "UNKNOWN").map(([id, r]) => [id, new Date(r.stopped_at)]),
+      ),
+  );
+  store.addMissingRuns.mockImplementation(async (added) => {
+    for (const run of added) if (!runs.has(run.task_id)) runs.set(run.task_id, run);
+  });
+  store.resolveRuns.mockImplementation(async (resolved) => {
+    for (const run of resolved) {
+      if (runs.get(run.task_id)?.status === "UNKNOWN") runs.set(run.task_id, run);
+    }
+  });
+
+  // 2시간 돈 배치. 1회차에는 상세를 읽지 못했고 시작 줄만 있다.
+  aws.stoppedTasks.mockResolvedValueOnce({ tasks: [], missing: [arn("late")] });
+  aws.logEvents.mockResolvedValueOnce([log("late", BOOT, 120)]);
+  await collectAll([env("qa")], aws, store, NOW);
+  expect(runs.get("late")?.status).toBe("UNKNOWN");
+
+  aws.stoppedTasks.mockResolvedValueOnce({ tasks: [], missing: [] });
+  aws.logEvents.mockResolvedValueOnce([log("late", BOOT, 120), log("late", COMPLETED, 1)]);
+  await collectAll([env("qa")], aws, store, new Date(NOW.getTime() + 10 * 60_000));
+  expect(runs.get("late")?.status).toBe("SUCCEEDED");
 });
 
 test("결과를 모르던 태스크를 ECS에서 읽었으면 로그를 찾지 않는다", async () => {
   store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
-  store.unknownTaskIds.mockResolvedValue(["done"]);
+  store.unknownRuns.mockResolvedValue(new Map([["done", minutesAgo(10)]]));
   await collectAll([env("qa")], aws, store, NOW);
   expect(aws.logEvents).not.toHaveBeenCalled();
 });

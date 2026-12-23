@@ -8,13 +8,18 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** ECS는 끝난 태스크를 약 1시간만 보여 준다. 그보다 조금 일찍 로그로 채우기 시작한다. */
 const MAX_GAP = 50 * MINUTE;
+/**
+ * 끝났다는 로그 줄을 기다리는 시간. 로그는 보통 몇 초 안에 도착하지만 늦을 수 있다.
+ * 수집 주기(10분)보다 길어야 한 번은 더 확인한 뒤에 정한다.
+ */
+const LOG_GRACE = 15 * MINUTE;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
   const since = new Date(now.getTime() - DAY);
   const last = await store.lastCollectedAt(env.code);
-  const unknown = new Set(await store.unknownTaskIds(env.code, since));
+  const unknown = await store.unknownRuns(env.code, since);
 
   // 실행 중인 목록을 먼저 읽는다. 그 뒤에 끝난 태스크는 끝난 목록에 나오므로 빠지지 않는다.
   const running = await aws.runningTaskArns(env);
@@ -41,7 +46,10 @@ async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
     );
   }
   for (const run of runs) unknown.delete(run.task_id);
-  for (const taskArn of missing) unknown.add(taskId({ taskArn }));
+  for (const taskArn of missing) {
+    const id = taskId({ taskArn });
+    if (!unknown.has(id)) unknown.set(id, now);
+  }
 
   let restored = 0;
   const hasGap = !last || now.getTime() - last.getTime() > MAX_GAP;
@@ -49,11 +57,21 @@ async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
     const events = await aws.logEvents(env, since, now);
     // 아직 도는 실행은 상태 줄이 없어 실패로 보인다. ECS에 보이는 실행은 모두 뺀다.
     const inEcs = new Set([...running.map((taskArn) => taskId({ taskArn })), ...stopped.map(taskId)]);
-    const fromLog = fromLogs(env, events).filter((run) => !inEcs.has(run.task_id));
-    await store.resolveRuns(fromLog.filter((run) => unknown.has(run.task_id)));
+    const fromLog = fromLogs(env, events)
+      .filter((run) => !inEcs.has(run.task_id))
+      .map((run) => {
+        if (run.status !== "UNKNOWN") return run;
+        // 오래 돈 실행은 마지막 줄이 오래됐어도 방금 끝났을 수 있어, 끝난 것을 알아챈 시각도 본다.
+        const seen = Math.max(Date.parse(run.stopped_at), unknown.get(run.task_id)?.getTime() ?? 0);
+        // 기다려도 끝났다는 줄이 없으면 도중에 죽은 것이다.
+        return now.getTime() - seen > LOG_GRACE ? { ...run, status: "FAILED" as const } : run;
+      });
+    const settled = fromLog.filter((run) => run.status !== "UNKNOWN");
+    await store.resolveRuns(settled.filter((run) => unknown.has(run.task_id)));
     await store.addMissingRuns(fromLog.filter((run) => !unknown.has(run.task_id)));
-    restored = fromLog.length;
-    for (const run of fromLog) unknown.delete(run.task_id);
+    restored = settled.length;
+    for (const run of fromLog) unknown.set(run.task_id, now);
+    for (const run of settled) unknown.delete(run.task_id);
   }
 
   await store.markCollected(env.code, now);

@@ -97,7 +97,10 @@ export const LOG_FILTER = [
   .map((text) => `?"${text}"`)
   .join(" ");
 
-/** 로그 줄로 실행을 되살린다. 스트림 하나가 실행 하나이고, 이름은 `접두사/컨테이너/태스크 ID`다. */
+/**
+ * 로그 줄로 실행을 되살린다. 스트림 하나가 실행 하나이고, 이름은 `접두사/컨테이너/태스크 ID`다.
+ * 끝났다는 줄이 없으면 `UNKNOWN`이다.
+ */
 export function fromLogs(env: BatchEnv, events: FilteredLogEvent[]): LogRun[] {
   const own = events.filter((e) => e.logStreamName!.split("/").at(-2) === env.container);
   if (events.length > 0 && own.length === 0) {
@@ -117,7 +120,7 @@ export function fromLogs(env: BatchEnv, events: FilteredLogEvent[]): LogRun[] {
 
     const scheduleName = find(/scheduleName=([^\s,]+)/);
     // 실패해도 "completed"라고 찍히므로 뒤의 상태 값을 본다. 밖에서 중지하면 상태 줄 없이 SIGTERM을 받았다는 줄이 남는다.
-    // 사람이 중지했는지 시스템이 종료시켰는지는 로그로 알 수 없다. 둘 다 없으면 도중에 죽은 것이다.
+    // 사람이 중지했는지 시스템이 종료시켰는지는 로그로 알 수 없다.
     const status =
       find(/completed with the following parameters.* following status: \[(\w+)\]/s) ??
       (find(/(SIGTERM)/) && "STOPPED");
@@ -136,8 +139,13 @@ export function fromLogs(env: BatchEnv, events: FilteredLogEvent[]): LogRun[] {
       scheduled_at: find(/scheduledTime=(\d{4}-[\d-]+T[\d:.]+Z)/),
       started_at: new Date(lines[0].timestamp!).toISOString(),
       stopped_at: new Date(lines.at(-1)!.timestamp!).toISOString(),
-      status:
-        status === "COMPLETED" ? "SUCCEEDED" : status === "STOPPED" ? "STOPPED" : "FAILED",
+      status: !status
+        ? "UNKNOWN"
+        : status === "COMPLETED"
+          ? "SUCCEEDED"
+          : status === "STOPPED"
+            ? "STOPPED"
+            : "FAILED",
       job_execution_id: executionId ? Number(executionId) : null,
     };
   });

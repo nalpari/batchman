@@ -48,15 +48,16 @@ export function createStore(url: string, secretKey: string) {
       }
     },
 
-    async unknownTaskIds(env: string, since: Date) {
+    /** 결과를 모르는 실행의 태스크 ID와 끝난 것을 처음 알아챈 시각. */
+    async unknownRuns(env: string, since: Date) {
       const { data, error } = await db
         .from("runs")
-        .select("task_id")
+        .select("task_id, stopped_at")
         .eq("env", env)
         .eq("status", "UNKNOWN")
         .gte("stopped_at", since.toISOString());
       if (error) throw new Error(`Supabase 조회 실패: ${error.message}`);
-      return data.map((run) => run.task_id as string);
+      return new Map(data.map((run) => [run.task_id as string, new Date(run.stopped_at)]));
     },
 
     async markCollected(env: string, at: Date) {

@@ -204,9 +204,9 @@ test("보조 컨테이너의 로그는 읽지 않는다", () => {
   expect(() => fromLogs(ENV, sidecar)).toThrow("컨테이너 app");
 });
 
-test("상태 줄이 없으면 실패다", () => {
+test("끝났다는 줄이 없으면 결과를 모른다고 한다", () => {
   expect(fromLogs(ENV, events("t1", BOOT))[0]).toMatchObject({
-    status: "FAILED",
+    status: "UNKNOWN",
     job_name: null,
     job_execution_id: null,
   });
