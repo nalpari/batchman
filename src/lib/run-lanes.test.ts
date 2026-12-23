@@ -84,6 +84,38 @@ test("칸이 시작하고 몇 초 뒤에 수집을 마쳤으면 아직 수집하
   expect(cells[43]).toEqual({ state: "unknown", text: "08:00~08:30 · 수집 전" });
 });
 
+const time = (hms: string) => new Date(`2026-01-02T${hms}+09:00`);
+
+test.each([
+  ["10:30:20", "10:30:10", "unknown", "10:30~지금 · 수집 전"],
+  ["10:30:20", "10:30:01", "unknown", "10:30~지금 · 수집 전"],
+  ["10:30:20", "10:30:20", "empty", "10:30~지금 · 실행 없음"],
+  ["10:30:20", "10:30:00", "unknown", "10:30~지금 · 수집 전"],
+  ["10:29:59", "10:29:00", "unknown", "10:00~지금 · 실행 없음 · 10:29까지 수집"],
+  ["10:29:59", "10:29:59", "empty", "10:00~지금 · 실행 없음"],
+  ["10:29:59", "09:50:00", "unknown", "10:00~지금 · 수집 전"],
+])("%s에 열고 %s에 수집했으면 마지막 칸은 %s: %s", (opened, collected, state, text) => {
+  const cells = cellsOf([ended("SUCCEEDED", "2T07:00")], time(opened), time(collected));
+  expect(cells[47]).toEqual({ state, text });
+});
+
+test("칸의 모양과 글은 언제 열고 언제 수집했든 어긋나지 않는다", () => {
+  for (let i = 0; i < 400; i++) {
+    // 정각과 30분 근처, 그리고 넓게 흩어진 시각을 고루 본다.
+    const opened = new Date(time("10:00:00").getTime() + ((i * 337) % 3700) * 1000);
+    const collected = new Date(opened.getTime() - ((i * i * 13) % (i % 2 ? 90 : 5400)) * 1000);
+    const cells = cellsOf([ended("SUCCEEDED", "2T07:00")], opened, collected);
+    const context = `${opened.toISOString()} 열고 ${collected.toISOString()} 수집`;
+
+    for (const { state, text } of cells.filter((cell) => cell.state !== "ok")) {
+      const sure = text.endsWith("실행 없음");
+      expect(state, `${context}: ${text}`).toBe(sure ? "empty" : "unknown");
+    }
+    // 마지막 칸은 연 시각까지 모두 수집했을 때만 실행이 없다고 한다.
+    expect(cells[47].state, context).toBe(collected.getTime() === opened.getTime() ? "empty" : "unknown");
+  }
+});
+
 test("수집을 마친 적이 없으면 확인한 실행 말고는 모두 모른다고 한다", () => {
   const cells = cellsOf([ended("FAILED", "2T08:10")], now, null);
   expect(cells.filter((c) => c.state === "unknown")).toHaveLength(47);

@@ -52,15 +52,17 @@ function cellStarts(now: Date) {
 /** 실행을 끝난 시각의 칸에 나눠 담는다. 24시간의 앞쪽 끝에 남는 몇 분은 첫 칸에 합친다. */
 function toCells(runs: LaneRow["runs"], now: Date, lastCollectedAt: Date | null): Cell[] {
   const starts = cellStarts(now);
-  // 화면에 분까지만 적으므로 분 단위로 버린다.
-  const collected = lastCollectedAt ? Math.floor(seconds(lastCollectedAt) / 60) * 60 : -Infinity;
+  const collected = lastCollectedAt ? seconds(lastCollectedAt) : -Infinity;
   const byCell = Map.groupBy(runs, ([, , at]) => Math.max(0, Math.floor((at - starts[0]) / CELL)));
 
   return starts.map((start, i) => {
     const from = i === 0 ? seconds(now) - DAY : start;
     const last = i === CELLS - 1;
-    // 방금 수집했으면 마지막 칸은 끝까지 수집한 것으로 본다.
-    const to = last ? Math.floor(seconds(now) / 60) * 60 : start + CELL;
+    const to = last ? seconds(now) : start + CELL;
+    // 칸의 모양과 글이 이 판정을 함께 쓴다. 분 단위는 글에 적을 때만 쓴다.
+    const complete = collected >= to;
+    // 칸이 시작한 분에 수집을 마쳤으면 "08:00까지 수집"이라고 적어도 뜻이 없다.
+    const until = !complete && collected > from && clock(collected) !== clock(from) ? clock(collected) : null;
     const inCell = byCell.get(i) ?? [];
     const count = (wanted: string) => inCell.filter(([status]) => status === wanted).length;
     const [failed, stopped, unknown] = [count("FAILED"), count("STOPPED"), count("UNKNOWN")];
@@ -72,14 +74,13 @@ function toCells(runs: LaneRow["runs"], now: Date, lastCollectedAt: Date | null)
       stopped > 0 && `${stopped}번 중지`,
       unknown > 0 && `${unknown}번 결과 모름`,
     ].filter(Boolean);
-    const nothing = collected > from ? "실행 없음" : "수집 전";
 
     return {
-      state: failed > 0 ? "failed" : total + stopped > 0 ? "ok" : unknown > 0 || collected < to ? "unknown" : "empty",
+      state: failed > 0 ? "failed" : total + stopped > 0 ? "ok" : unknown > 0 || !complete ? "unknown" : "empty",
       text: [
         `${clockWithDay(from, now)}~${last ? "지금" : clock(to)}`,
-        found.join(", ") || nothing,
-        collected > from && collected < to && `${clock(collected)}까지 수집`,
+        found.join(", ") || (complete || until ? "실행 없음" : "수집 전"),
+        until && `${until}까지 수집`,
       ]
         .filter(Boolean)
         .join(" · "),
