@@ -1,0 +1,25 @@
+{
+  "name": "collector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "once": "node --env-file=.env src/main.ts",
+    "watch": "node --env-file=.env src/main.ts --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.1194.0",
+    "@aws-sdk/client-ecs": "^3.1194.0",
+    "@supabase/supabase-js": "^2.120.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

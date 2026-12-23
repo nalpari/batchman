@@ -19,11 +19,12 @@ sources:
 
 # 개요
 
-배치 실행과 실패 원인을 보는 웹 앱이다. 지금은 로그인(`/login`)과 로그인 뒤의 임시 화면(`/`)만 있다. 로그인은 [로그인과 접근 확인](../development/auth.md)을 따른다.
+배치 실행과 실패 원인을 보는 웹 앱이다. 지금은 로그인(`/login`)과 지난 24시간의 실행 요약을 보이는 첫 화면(`/`)이 있다. 실행 기록은 [수집기](../development/collector.md)가 쌓는다. 로그인은 [로그인과 접근 확인](../development/auth.md)을 따른다.
 
 - Next.js 16.5 (App Router, `src/app`), React 19.3, Tailwind CSS v4, TypeScript[^package-json]
 - Supabase 클라이언트(`@supabase/ssr`, `@supabase/supabase-js`)를 [로그인](../development/auth.md)에 쓴다.[^package-json]
 - React Compiler, Cache Components, Partial Prefetching 활성[^next-config]
+- pnpm 워크스페이스. 웹은 루트, 수집기는 `collector/` 패키지다.
 - import 별칭: `@/*` → `src/*`
 - 색과 글꼴 토큰은 `src/app/globals.css`에 있고, `docs/design/motion/motion.css`에서 옮겼다. SUIT 글꼴은 jsDelivr에서 불러온다.
 
@@ -37,6 +38,7 @@ sources:
 | `pnpm dev` | 개발 서버 |
 | `pnpm build` | 프로덕션 빌드(타입 검사 포함) |
 | `pnpm lint` | ESLint |
+| `pnpm test` | 웹 테스트(Vitest) |
 
 # 상태 관리
 
