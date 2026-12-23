@@ -42,6 +42,18 @@ export const taskId = (task: Task) => lastPart(task.taskArn!);
 const jobFromSchedule = (scheduleName: string | null) =>
   scheduleName?.match(/^\w+Job(?=-|$)/)?.[0] ?? null;
 
+/**
+ * DB가 받을 수 있는 UTC 시각으로 바꾸고, 아니면 null. 잘못된 값이 하나라도 있으면 묶음 저장이 모두 실패한다.
+ * JS는 2월 30일을 3월 2일로 넘기므로 날짜가 달라졌는지도 본다.
+ */
+function utcTime(value: string | null) {
+  const date = value?.match(/^([1-9]\d{3}-\d{2}-\d{2})T[\d:.]+Z$/)?.[1];
+  const time = new Date(date ? value! : NaN);
+  if (Number.isNaN(time.getTime())) return null;
+  const iso = time.toISOString();
+  return iso.startsWith(date!) ? iso : null;
+}
+
 /** 시작한 태스크에 설정한 배치 컨테이너가 있는지. 없으면 종료 코드를 읽을 수 없으므로 설정이 틀린 것이다. */
 export const hasBatchContainer = (env: BatchEnv, task: Task) =>
   !task.startedAt || Boolean(task.containers?.some((c) => c.name === env.container));
@@ -64,7 +76,6 @@ export function fromTask(env: BatchEnv, task: Task): EcsRun | null {
     override?.environment?.find((v) => v.name === name)?.value || null;
 
   const scheduleName = variable("BATCH_SCHEDULE_NAME");
-  const scheduledTime = variable("SCHEDULED_TIME");
 
   return {
     env: env.code,
@@ -72,8 +83,7 @@ export function fromTask(env: BatchEnv, task: Task): EcsRun | null {
     source: "ecs",
     job_name: variable("SPRING_BATCH_JOB_NAME") ?? jobFromSchedule(scheduleName),
     schedule_name: scheduleName,
-    // UTC 시각. 날짜가 아닌 값이 하나라도 있으면 묶음 저장이 모두 실패하므로 버린다.
-    scheduled_at: scheduledTime && !Number.isNaN(Date.parse(scheduledTime)) ? scheduledTime : null,
+    scheduled_at: utcTime(variable("SCHEDULED_TIME")),
     started_at: task.startedAt?.toISOString() ?? null,
     stopped_at: task.stoppedAt.toISOString(),
     status: judge(task.stopCode, container?.exitCode),
@@ -136,7 +146,7 @@ export function fromLogs(env: BatchEnv, events: FilteredLogEvent[]): LogRun[] {
         find(/Encountered an error executing step \S+ in job (\w+)/) ??
         jobFromSchedule(scheduleName),
       schedule_name: scheduleName,
-      scheduled_at: find(/scheduledTime=(\d{4}-[\d-]+T[\d:.]+Z)/),
+      scheduled_at: utcTime(find(/scheduledTime=([^\s,]+)/)),
       started_at: new Date(lines[0].timestamp!).toISOString(),
       stopped_at: new Date(lines.at(-1)!.timestamp!).toISOString(),
       status: !status

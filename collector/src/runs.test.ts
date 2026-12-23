@@ -64,7 +64,7 @@ test("끝난 태스크를 실행 기록으로 바꾼다", () => {
     source: "ecs",
     job_name: "orderJob",
     schedule_name: "orderJob-1",
-    scheduled_at: "2025-12-31T23:59:00Z",
+    scheduled_at: "2025-12-31T23:59:00.000Z",
     started_at: "2026-01-01T00:00:00.000Z",
     stopped_at: "2026-01-01T00:01:00.000Z",
     status: "SUCCEEDED",
@@ -158,7 +158,7 @@ test("성공한 실행을 로그로 되살린다", () => {
       source: "log",
       job_name: "orderJob",
       schedule_name: "orderJob-1",
-      scheduled_at: "2025-12-31T23:59:00Z",
+      scheduled_at: "2025-12-31T23:59:00.000Z",
       started_at: "2026-01-01T00:00:00.000Z",
       stopped_at: "2026-01-01T00:00:03.000Z",
       status: "SUCCEEDED",
@@ -195,6 +195,21 @@ test("판정에 쓰는 줄은 모두 로그 필터에 걸린다", () => {
   ]) {
     expect(terms.some((term) => line.includes(term)), line).toBe(true);
   }
+});
+
+test.each([
+  ["2026-01-01T09:00:00Z", "2026-01-01T09:00:00.000Z"],
+  ["2028-02-29T00:00:00Z", "2028-02-29T00:00:00.000Z"],
+  ["2026-13-40T25:00:00Z", null],
+  ["2026-02-30T00:00:00Z", null],
+  ["0000-01-01T00:00:00Z", null],
+  ["2026-01-01", null],
+  ["<scheduled-time>", null],
+])("예정 시각은 두 경로에서 똑같이 DB가 받을 수 있는 값으로 바꾼다: %s → %s", (raw, expected) => {
+  const environment = [{ name: "SCHEDULED_TIME", value: raw }];
+  const overrides = { containerOverrides: [{ name: "app", environment }] };
+  expect(fromTask(ENV, task({ overrides }))?.scheduled_at).toBe(expected);
+  expect(fromLogs(ENV, events("t1", recorded("orderJob", raw)))[0].scheduled_at).toBe(expected);
 });
 
 test("보조 컨테이너의 로그는 읽지 않는다", () => {

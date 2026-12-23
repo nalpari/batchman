@@ -161,6 +161,23 @@ test("완료 줄이 다음 수집에 도착하면 성공으로 바꾼다", async
   expect(runs.get("late")?.status).toBe("SUCCEEDED");
 });
 
+test("예정 시각이 잘못된 실행이 섞여도 모두 저장할 수 있는 값으로 넘긴다", async () => {
+  store.lastCollectedAt.mockResolvedValue(null);
+  const recorded = (time: string) => `jobExecutionId=1, scheduledTime=${time}, scheduleName=orderJob`;
+  aws.logEvents.mockResolvedValue([
+    log("good", recorded("2026-01-01T22:00:00Z"), 60),
+    log("good", COMPLETED, 59),
+    log("bad", recorded("2026-13-40T25:00:00Z"), 60),
+    log("bad", COMPLETED, 59),
+  ]);
+  await collectAll([env("qa")], aws, store, NOW);
+  const saved = store.addMissingRuns.mock.calls.flatMap(([runs]) => runs);
+  expect(saved).toMatchObject([
+    { task_id: "good", status: "SUCCEEDED", scheduled_at: "2026-01-01T22:00:00.000Z" },
+    { task_id: "bad", status: "SUCCEEDED", scheduled_at: null },
+  ]);
+});
+
 test("결과를 모르던 태스크를 ECS에서 읽었으면 로그를 찾지 않는다", async () => {
   store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
   store.unknownRuns.mockResolvedValue(new Map([["done", minutesAgo(10)]]));
