@@ -38,6 +38,10 @@ const lastPart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 export const taskId = (task: Task) => lastPart(task.taskArn!);
 
+/** `잡 이름` 또는 `잡 이름-구분` 꼴인 스케줄 이름에서 잡 이름을 얻는다. 다른 꼴이면 null. */
+const jobFromSchedule = (scheduleName: string | null) =>
+  scheduleName?.match(/^\w+Job(?=-|$)/)?.[0] ?? null;
+
 /** 시작한 태스크에 설정한 배치 컨테이너가 있는지. 없으면 종료 코드를 읽을 수 없으므로 설정이 틀린 것이다. */
 export const hasBatchContainer = (env: BatchEnv, task: Task) =>
   !task.startedAt || Boolean(task.containers?.some((c) => c.name === env.container));
@@ -59,14 +63,15 @@ export function fromTask(env: BatchEnv, task: Task): EcsRun | null {
   const variable = (name: string) =>
     override?.environment?.find((v) => v.name === name)?.value || null;
 
+  const scheduleName = variable("BATCH_SCHEDULE_NAME");
   const scheduledTime = variable("SCHEDULED_TIME");
 
   return {
     env: env.code,
     task_id: taskId(task),
     source: "ecs",
-    job_name: variable("SPRING_BATCH_JOB_NAME"),
-    schedule_name: variable("BATCH_SCHEDULE_NAME"),
+    job_name: variable("SPRING_BATCH_JOB_NAME") ?? jobFromSchedule(scheduleName),
+    schedule_name: scheduleName,
     // UTC 시각. 날짜가 아닌 값이 하나라도 있으면 묶음 저장이 모두 실패하므로 버린다.
     scheduled_at: scheduledTime && !Number.isNaN(Date.parse(scheduledTime)) ? scheduledTime : null,
     started_at: task.startedAt?.toISOString() ?? null,
@@ -122,12 +127,11 @@ export function fromLogs(env: BatchEnv, events: FilteredLogEvent[]): LogRun[] {
       env: env.code,
       task_id: lastPart(stream),
       source: "log",
-      // 일부 잡은 이름 대신 클래스 주소가 찍힌다. 그때는 `잡 이름` 또는 `잡 이름-구분` 꼴인 스케줄 이름에서 얻는다.
+      // 일부 잡은 이름 대신 클래스 주소가 찍힌다. 그때는 스케줄 이름에서 얻는다.
       job_name:
         find(/Job: \[\w+: \[name=(\w+)\]\]/) ??
         find(/Encountered an error executing step \S+ in job (\w+)/) ??
-        scheduleName?.match(/^\w+Job(?=-|$)/)?.[0] ??
-        null,
+        jobFromSchedule(scheduleName),
       schedule_name: scheduleName,
       scheduled_at: find(/scheduledTime=(\d{4}-[\d-]+T[\d:.]+Z)/),
       started_at: new Date(lines[0].timestamp!).toISOString(),

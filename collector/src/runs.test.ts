@@ -88,6 +88,20 @@ test("아직 정리 중인 태스크는 건너뛴다", () => {
   expect(fromTask(ENV, task({ stoppedAt: undefined }))).toBeNull();
 });
 
+test.each([
+  ["orderJob-1", "orderJob"],
+  ["orderJob-2", "orderJob"],
+  ["orderJob", "orderJob"],
+  ["nightly-order", null],
+])("잡 이름이 없으면 스케줄 이름에서 얻는다: %s → %s", (schedule, job) => {
+  const environment = [{ name: "BATCH_SCHEDULE_NAME", value: schedule }];
+  const overrides = { containerOverrides: [{ name: "app", environment }] };
+  expect(fromTask(ENV, task({ overrides }))).toMatchObject({
+    job_name: job,
+    schedule_name: schedule,
+  });
+});
+
 test("시작하지 못했거나 값이 없는 태스크도 기록한다", () => {
   const run = fromTask(
     ENV,
