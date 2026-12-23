@@ -1,0 +1,50 @@
+/* 색과 글꼴은 docs/design/motion/motion.css의 토큰을 쓴다. */
+.night { --gap: 4px; font-variant-numeric: tabular-nums; }
+.cells, .hours { display: grid; grid-template-columns: repeat(48, minmax(0, 1fr)); column-gap: var(--gap); }
+.cells { position: relative; height: var(--cell); align-items: center; touch-action: pan-y; }
+.cells i { height: 100%; }
+
+/* 칸의 네 가지 상태. 실패는 색뿐 아니라 위아래로 더 길어 구분된다. */
+.ok { background: var(--run); }
+.empty { box-shadow: inset 0 0 0 1px var(--line); }
+.unknown { background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 6px); }
+.failed { background: var(--fail); }
+.cells .failed { height: calc(100% + 12px); }
+.cells .at { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+.tip { position: absolute; z-index: 1; top: calc(100% + 10px); padding: 6px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; line-height: 1.45; white-space: nowrap; pointer-events: none; }
+
+.hours { height: 24px; padding-top: 6px; font-size: 12px; color: var(--dim); }
+.hours span { grid-row: 1; width: 0; white-space: nowrap; }
+
+/* 멈춘 배치 */
+.bad { --cell: 32px; }
+.bad > div + div:not(.hours) { margin-top: 32px; }
+.bad .hours { margin-top: 6px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 24px; margin-bottom: 14px; }
+.head > b { font-size: 18px; overflow-wrap: anywhere; }
+.head p { color: var(--dim); font-size: 14px; }
+.head p b { color: var(--fail-text); }
+
+/* 나머지 배치 */
+.lane { --cell: 14px; display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: center; height: 28px; font-size: 13px; }
+.lane > span:first-child { padding-right: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.night details .hours { margin-left: 240px; }
+.night summary { width: fit-content; padding: 10px 0; font-size: 14px; cursor: pointer; }
+
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 20px 0 12px; font-size: 13px; color: var(--dim); }
+.key span { display: flex; align-items: center; gap: 7px; }
+.key i { width: 12px; height: 12px; }
+
+@media (max-width: 1100px) { .night { --gap: 2px; } }
+@media (max-width: 720px) {
+  .night { --gap: 1px; }
+  .bad { --cell: 28px; }
+  .head > b { font-size: 16px; }
+  /* 칸이 좁아 네 변을 모두 그리면 바코드처럼 보인다. */
+  .cells .empty { box-shadow: inset 0 1px var(--line), inset 0 -1px var(--line); }
+  .lane { --cell: 12px; grid-template-columns: minmax(0, 1fr); height: auto; margin-bottom: 12px; font-size: 12px; }
+  .lane > span:first-child { padding: 0 0 2px; }
+  .night details .hours { margin-left: 0; }
+  .hours span:nth-child(even) { display: none; }
+}

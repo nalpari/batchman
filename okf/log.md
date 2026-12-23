@@ -1,5 +1,12 @@
 # Directory Update Log
 
+## 2026-12-23
+
+* **Update**: 첫 화면에 실행 도표를 추가하고, 조회 방식과 그리는 규칙을 [실행 기록 수집](development/collector.md)에, 화면 설명을 [batchman](projects/batchman.md)에 반영.
+* **Update**: 끝났다는 로그가 없는 실행을 15분 기다린 뒤 실패로 정하는 규칙을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: DB가 거부하는 예정 시각을 `utcTime()`으로 비우는 규칙을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: 수집기가 ECS 실행의 잡 이름도 스케줄 이름에서 찾게 고침. 문서 내용은 그대로.
+
 ## 2026-12-22
 
 * **Creation**: 수집기와 첫 화면 문구를 만들고 [실행 기록 수집](development/collector.md)을 추가. [batchman](projects/batchman.md)에 테스트 명령과 화면 설명을, [로그인과 접근 확인](development/auth.md)에 공용 접근 확인 함수를 반영.

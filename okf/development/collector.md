@@ -11,6 +11,9 @@ sources:
   - id: migration
     resource: batchman 저장소의 supabase/migrations/*_runs.sql
     title: runs 스크립트
+  - id: lanes
+    resource: batchman 저장소의 supabase/migrations/*_run_lanes.sql
+    title: run_lanes 스크립트
   - id: stop-code
     resource: https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Task.html
     title: ECS Task의 stopCode
@@ -34,6 +37,7 @@ sources:
 | `collector/src/runs.ts` | 판정과 변환. AWS나 DB를 부르지 않는 순수 함수 |
 | `collector/src/aws.ts`, `store.ts` | AWS 조회, Supabase 저장 |
 | `src/lib/runs.ts`, `src/lib/run-summary.ts` | 첫 화면의 조회와 숫자 계산 |
+| `src/lib/run-lanes.ts`, `src/app/night.tsx`, `src/app/cells.tsx` | 실행 도표의 칸 계산과 그리기 |
 
 # 실행
 
@@ -58,7 +62,7 @@ sources:
 - 판정에 쓰는 줄을 늘리면 `LOG_FILTER`에도 넣는다.
 - 로그로 채운 기록(`source=log`)은 종료 코드, 중지 사유, 커밋이 비어 있다. 이미 있는 기록을 덮어쓰지 않는다.
 - 로그 원문은 저장하지 않는다. 고객 정보가 섞여 있어 가리는 단계가 먼저 필요하다.
-- 웹에서 `runs`의 행을 받아 세지 않는다. Supabase API는 기본으로 한 번에 1,000행까지만 돌려준다. `run_counts()`처럼 DB에서 센다.[^migration]
+- 웹에서 `runs`의 행을 받아 세지 않는다. Supabase API는 기본으로 한 번에 1,000행까지만 돌려준다. `run_lanes()`처럼 배치마다 한 행으로 묶어 받는다.[^lanes] `run_counts()`는 이제 웹에서 쓰지 않는다.
 - 새 테이블의 접근 규칙은 `is_allowed_user()`를 쓴다.[^migration]
 
 - 수집기는 하나만 돌린다. 동시에 둘을 돌리는 경우는 다루지 않는다.
@@ -83,6 +87,23 @@ AWS가 중단시킨 실행은 종료 코드가 0이어도 다 돌았다고 할 �
 
 끝난 시각이 지난 24시간 안인 실행을 센다. 멈춘 배치는 실패한 **잡 종류** 수다. 중지된 실행과 결과를 모르는 실행은 전체에도 실패에도 넣지 않고 따로 알린다. 마지막 수집이 30분을 넘으면 수집이 멈췄다고 보인다. 수집이 멈췄거나, 한 번도 끝난 적이 없거나, 결과를 모르는 실행이 있으면, 실패가 없어도 "멈춘 배치가 없습니다"라고 하지 않는다.
 
+# 첫 화면의 실행 도표
+
+지난 24시간을 30분씩 48칸으로 나눠 배치마다 한 줄로 그린다. 실행이 몇 초 만에 끝나 하나씩 그리면 점이 되기 때문이다. 칸은 한국 시간 정각과 30분에 맞추고, 앞쪽 끝에 남는 몇 분은 첫 칸에 합친다. 색과 글꼴은 `docs/design/motion`의 토큰을 쓴다.
+
+| 칸 | 뜻 |
+| --- | --- |
+| 채움 | 그 30분에 끝난 실행이 있고 실패가 없음 |
+| 실패 | 그 30분에 실패가 하나라도 있음. 오래 돈 실행도 끝난 시각의 칸에만 표시 |
+| 빈 칸 | 끝까지 수집했고 끝난 실행이 없음 |
+| 빗금 | 아직 모름. 실행이 보이지 않는데 끝까지 수집하지 않았거나, 결과를 모르는 실행만 있음 |
+
+- 제목의 숫자와 도표는 `run_lanes()`를 한 번 부른 결과로 함께 만든다. 따로 조회하면 그 사이에 저장된 실행 때문에 실패 줄 수가 제목과 어긋난다. 기준 시각은 초 단위로 맞추고, 그 뒤에 끝난 실행은 `endedBefore()`로 양쪽에서 똑같이 뺀다.
+- 배치는 `coalesce(job_name, schedule_name)`으로 나눈다. 둘 다 없으면 "이름을 모르는 배치" 한 줄로 합친다.
+- 실패가 있는 배치는 크게 펼쳐 최근에 실패한 것부터 놓고, 나머지는 "정상 배치"로 접어 둔다. 글은 가장 최근 실패의 시각과 종료 정보다.
+- 중지됐거나 결과를 모르는 실행은 실패로 치지 않고 횟수에도 넣지 않는다. 몇 번인지는 칸의 설명과 제목 옆에 나오고, 접힌 배치에서는 화면 읽기 프로그램에도 알린다.
+
 [^design]: batchman 설계
 [^migration]: runs 스크립트
+[^lanes]: run_lanes 스크립트
 [^stop-code]: ECS Task의 stopCode
