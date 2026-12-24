@@ -1,0 +1,565 @@
+import type { SpawnOptions } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fromSSO } from "@aws-sdk/credential-providers";
+import { readChoice, ssoProfiles, writeChoice } from "./aws-choice";
+import { currentLogin } from "./aws";
+import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "./aws-login";
+
+const { fake } = vi.hoisted(() => ({
+  fake: {
+    /** 가짜 `aws`가 할 일. null이면 `aws`가 없는 PC다. */
+    script: "" as string | null,
+    spawned: [] as { command: string; args: string[]; options: SpawnOptions }[],
+    timeout: undefined as number | undefined,
+    saved: null as string | null,
+    /** 키 저장소에서 고장 난 동작. */
+    broken: [] as ("read" | "save" | "delete")[],
+    /** 던지지 않고 거짓만 돌려주며 지우지 못한다. */
+    keeps: false,
+    /** 선택 파일을 바꾸려는 몇 번째 시도를 실패시킬지. 1부터 센다. */
+    failRename: [] as number[],
+    renames: 0,
+    /** 선택 파일을 읽는 몇 번째 시도를 실패시킬지. 1부터 센다. */
+    failRead: [] as number[],
+    reads: 0,
+  },
+}));
+vi.mock("node:child_process", async (original) => {
+  const { spawn } = await original<typeof import("node:child_process")>();
+  return {
+    spawn: (command: string, args: string[], options: SpawnOptions) => {
+      fake.spawned.push({ command, args, options });
+      if (fake.script === null) return spawn("batchman-test-missing-command", [], options);
+      return spawn(process.execPath, ["-e", fake.script], { ...options, timeout: fake.timeout ?? options.timeout });
+    },
+  };
+});
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const fails = () => fake.failRename.includes(++fake.renames);
+  return {
+    ...fs,
+    readFileSync: (path: string, encoding: "utf8") => {
+      if (path.endsWith("aws-login.json") && fake.failRead.includes(++fake.reads)) {
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      }
+      return fs.readFileSync(path, encoding);
+    },
+    renameSync: (from: string, to: string) => {
+      if (fails()) throw new Error("disk");
+      fs.renameSync(from, to);
+    },
+  };
+});
+vi.mock("@napi-rs/keyring", () => ({
+  Entry: class {
+    getPassword = () => {
+      if (fake.broken.includes("read")) throw new Error("locked");
+      return fake.saved;
+    };
+    setPassword = (value: string) => {
+      if (fake.broken.includes("save")) throw new Error("locked");
+      fake.saved = value;
+    };
+    deletePassword = () => {
+      if (fake.broken.includes("delete")) throw new Error("locked");
+      if (fake.keeps || fake.saved === null) return false;
+      fake.saved = null;
+      return true;
+    };
+  },
+}));
+
+const ID = "AKIAEXAMPLEEXAMPABCD";
+const SECRET = "example/secret+value";
+const HANG = "setInterval(() => {}, 1000)";
+const CONFIG = `
+[default]
+region = us-east-1
+  [profile "sample-indented"]
+  sso_session = sample
+  sso_account_id = 123456789012 ; 주석
+  sso_role_name = Sample
+[profile sample-sso]
+sso_session = sample
+sso_account_id = 123456789012
+sso_role_name = Sample
+[profile sample-old]
+sso_start_url=https://sso.example.com/start
+sso_region=us-east-1
+sso_account_id=123456789012
+sso_role_name=Sample
+[profile sample-keys]
+region = us-east-1
+[profile sample-no-role]
+sso_session = sample
+[profile "sample space"]
+sso_session = sample
+sso_account_id = 123456789012
+sso_role_name = Sample
+[profile sample-no-session]
+sso_session = missing
+sso_account_id = 123456789012
+sso_role_name = Sample
+# [profile sample-comment]
+[sso-session sample]
+sso_start_url = https://sso.example.com/start
+sso_region = us-east-1
+`;
+
+let home: string;
+let logged: unknown[][];
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "batchman-login-"));
+  mkdirSync(join(home, ".aws"));
+  writeFileSync(join(home, ".aws", "config"), CONFIG);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("AWS_CONFIG_FILE", undefined);
+  vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", undefined);
+  vi.stubEnv("AWS_PROFILE", undefined);
+  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0 });
+  globalThis.batchmanAwsWork = undefined;
+  logged = [];
+  vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true });
+});
+
+const finished = () => vi.waitFor(() => expect(ssoProgress()).not.toEqual({ pending: true }), 10_000);
+
+/** 검사할 만큼의 상태: 무엇을 골랐고, 저장된 키가 무엇인지. */
+function now() {
+  const { id, ...choice } = readChoice() ?? {};
+  return [id === undefined ? null : choice, fake.saved && JSON.parse(fake.saved).accessKeyId];
+}
+/** 화면이 지금 보이는 연결로 보낼 값. */
+function seen() {
+  const { method, name, id } = currentLogin();
+  return { method, name, id };
+}
+/** 남은 키를 확인하고 지울 때 화면이 보낼 값. */
+const seenLeft = async () => ({ ...seen(), ...(await leftKey()) });
+const OLD_ID = "11111111-1111-4111-8111-111111111111";
+const pickSso = () => writeChoice({ id: OLD_ID, method: "sso", profile: "sample-sso" });
+const OLD = "AKIAEXAMPLEEXAMPOLD1";
+function pickKey(accessKeyId = OLD) {
+  fake.saved = JSON.stringify({ id: OLD_ID, accessKeyId, secretAccessKey: "old" });
+  writeChoice({ id: OLD_ID, method: "key", last4: accessKeyId.slice(-4) });
+  fake.renames = 0;
+}
+const KEY_OLD = [{ method: "key", last4: "OLD1" }, OLD];
+
+test("SSO로 로그인할 수 있는 프로필만 고른다", async () => {
+  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  // 목록에 있는 이름은 SDK도 찾는다. 여기서는 로그인한 적이 없다는 답까지만 온다.
+  for (const profile of await ssoProfiles()) {
+    await expect(fromSSO({ profile, ignoreCache: true })()).rejects.toThrow(/session/i);
+  }
+  // config에 없는 프로필과 세션은 뺀다.
+  const fields = "sso_start_url = https://sso.example.com/start\nsso_region = us-east-1\nsso_account_id = 123456789012\nsso_role_name = Sample\n";
+  writeFileSync(join(home, ".aws", "credentials"), `[sample-credentials]\n${fields}`);
+  writeFileSync(join(home, ".aws", "config"), `${CONFIG}[sso-session full]\n${fields}[services full]\n${fields}`);
+  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  for (const profile of ["sample-credentials", "sso-session.full"]) {
+    expect(await startSso(profile)).toEqual({ error: "no-profile" });
+  }
+  expect(fake.spawned).toEqual([]);
+  await expect(fromSSO({ profile: "sample space", ignoreCache: true })()).rejects.toThrow("was not found");
+  rmSync(join(home, ".aws", "config"));
+  expect(await ssoProfiles()).toEqual([]);
+});
+
+test("SSO 로그인이 끝나면 고른 프로필을 기억하고 저장한 키를 지운다", async () => {
+  pickKey();
+  expect(await startSso("sample-sso")).toEqual({ pending: true });
+  expect(now()).toEqual(KEY_OLD);
+  await finished();
+  expect(ssoProgress()).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+  const [{ command, args, options }] = fake.spawned;
+  expect([command, ...args]).toEqual(["aws", "sso", "login", "--profile", "sample-sso"]);
+  expect(options).toMatchObject({ stdio: "ignore", timeout: 300_000 });
+  expect(options.shell).toBeUndefined();
+});
+
+test.each(["sample-keys", "sample-sso & calc", "SAMPLE-SSO", "--debug", "", undefined, ["sample-sso"]])(
+  "목록에 없는 프로필 %j로는 아무것도 실행하지 않는다",
+  async (profile) => {
+    expect(await startSso(profile)).toEqual({ error: "no-profile" });
+    expect(fake.spawned).toEqual([]);
+  },
+);
+
+test("로그인하는 중에는 다른 동작을 받지 않고, 그만두면 프로세스를 끝낸다", async () => {
+  fake.script = HANG;
+  const listeners = process.listenerCount("exit");
+  // 동시에 눌러도 하나만 띄운다.
+  const both = await Promise.all([startSso("sample-sso"), startSso("sample-sso")]);
+  expect(both).toEqual(expect.arrayContaining([{ pending: true }, { error: "busy" }]));
+  expect(await disconnect(seen())).toEqual({ error: "busy" });
+  expect(await loginWithKey(ID, SECRET, async () => "connected")).toEqual({ error: "busy" });
+  expect(fake.spawned).toHaveLength(1);
+  expect(process.listenerCount("exit")).toBe(listeners + 1);
+
+  cancelSso();
+  await finished();
+  expect(ssoProgress()).toEqual({ error: "cancelled" });
+  expect(process.listenerCount("exit")).toBe(listeners);
+  expect(readChoice()).toBeNull();
+});
+
+test.each([
+  ["CLI 없음", null, undefined, "no-cli"],
+  ["CLI가 실패", "console.error('https://sso.example.com 123456789012'); process.exit(1)", undefined, "failed"],
+  ["시간 초과", HANG, 200, "timeout"],
+])("SSO 로그인 실패는 분류한 이름만 남긴다: %s", async (_, script, timeout, error) => {
+  Object.assign(fake, { script, timeout });
+  pickKey();
+  await startSso("sample-sso");
+  await finished();
+  expect(ssoProgress()).toEqual({ error });
+  expect(now()).toEqual(KEY_OLD);
+  expect(logged).toEqual([]);
+});
+
+test("AWS가 받아들인 키만 저장하고, 파일에는 끝 4자리만 적는다", async () => {
+  const check = vi.fn(async (source: unknown) => {
+    expect(await (source as () => Promise<object>)()).toEqual({ accessKeyId: ID, secretAccessKey: SECRET });
+    expect(fake.saved).toBeNull();
+    return "connected" as const;
+  });
+  expect(await loginWithKey(` ${ID} `, `${SECRET}\n`, check)).toEqual({ ok: true });
+  const { id, ...key } = JSON.parse(fake.saved!);
+  expect(key).toEqual({ accessKeyId: ID, secretAccessKey: SECRET });
+  const file = JSON.parse(readFileSync(join(home, ".batchman", "aws-login.json"), "utf8"));
+  expect(file).toEqual({ id, method: "key", last4: "ABCD" });
+});
+
+test("Key 로그인을 두 번 보내도 하나만 처리한다", async () => {
+  const check = vi.fn(async () => "connected" as const);
+  expect(await Promise.all([loginWithKey(ID, SECRET, check), loginWithKey(ID, SECRET, check)])).toEqual([
+    { ok: true },
+    { error: "busy" },
+  ]);
+  expect(check).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["disconnected", "refused"],
+  ["failed", "unreachable"],
+] as const)("AWS의 답이 %s이면 저장하지 않는다", async (state, error) => {
+  expect(await loginWithKey(ID, SECRET, async () => state)).toEqual({ error });
+  expect(fake.saved).toBeNull();
+  expect(existsSync(join(home, ".batchman"))).toBe(false);
+});
+
+test.each([
+  ["", SECRET],
+  [ID, ""],
+  [undefined, undefined],
+  [`${ID}\r\nx`, SECRET],
+  [{}, []],
+])("모양이 틀린 키 %j는 AWS에 묻지 않는다", async (id, secret) => {
+  const check = vi.fn();
+  expect(await loginWithKey(id, secret, check)).toEqual({ error: "refused" });
+  expect(check).not.toHaveBeenCalled();
+});
+
+test("고른 방식을 적지 못하면 키를 남기지 않고, 로그에 키가 없다", async () => {
+  writeFileSync(join(home, ".batchman"), ""); // 폴더를 만들 수 없다.
+  expect(await loginWithKey(ID, SECRET, async () => "connected")).toEqual({ error: "failed" });
+  expect(fake.saved).toBeNull();
+  expect(JSON.stringify(logged)).not.toMatch(/AKIA|secret/);
+});
+
+test("연결을 끊으면 키를 지우고 끊었다고 기억한다. aws는 실행하지 않는다", async () => {
+  pickKey();
+  expect(await disconnect(seen())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+
+  pickSso();
+  expect(await disconnect(seen())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+  expect(fake.spawned).toEqual([]);
+});
+
+test.each([
+  { method: "sso", name: "sample-sso", id: OLD_ID },
+  { method: "key", name: "****ABCD", id: OLD_ID },
+  { method: "key", name: "****OLD1", id: OLD_ID.replaceAll("1", "2") },
+  { method: "key", name: "****OLD1" },
+  { method: null, name: "기본" },
+  {},
+])("확인한 연결 %j이 지금 연결이 아니면 끊지 않는다", async (other) => {
+  pickKey();
+  expect(await disconnect(other)).toEqual({ error: "changed" });
+  expect(await forgetKey(other)).toEqual({ error: "changed" });
+  expect(now()).toEqual(KEY_OLD);
+});
+
+test("확인하는 사이 끝 4자리가 같은 다른 키로 바뀌었으면 새 키를 지우지 않는다", async () => {
+  pickKey();
+  const before = seen();
+  expect(await loginWithKey("AKIAOTHEROTHEROTOLD1", SECRET, async () => "connected")).toEqual({ ok: true });
+  expect(seen()).toMatchObject({ method: before.method, name: before.name });
+  expect(await disconnect(before)).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "key", last4: "OLD1" }, "AKIAOTHEROTHEROTOLD1"]);
+});
+
+test("확인하는 사이 같은 프로필로 다시 로그인했으면 끊지 않는다", async () => {
+  await loginWithSso();
+  const before = seen();
+  await loginWithSso();
+  expect(await disconnect(before)).toEqual({ error: "changed" });
+  expect(await disconnect(seen())).toEqual({ ok: true });
+});
+
+async function loginWithSso() {
+  await startSso("sample-sso");
+  await finished();
+  return ssoProgress();
+}
+const loginWithNewKey = () => loginWithKey(ID, SECRET, async () => "connected");
+
+test.each([
+  ["선택 파일을 쓰지 못함", { failRename: [1] }, "failed"],
+  ["키 저장소에 저장하지 못함", { broken: ["save"] }, "failed"],
+])("키를 바꾸다 실패하면 전의 키와 선택이 남는다: %s", async (_, broken, error) => {
+  pickKey();
+  Object.assign(fake, broken);
+  expect(await loginWithNewKey()).toEqual({ error });
+  expect(now()).toEqual(KEY_OLD);
+
+  // 아무것도 고르지 않았던 때로도 되돌린다.
+  Object.assign(fake, { saved: null, renames: 0 });
+  rmSync(join(home, ".batchman"), { recursive: true });
+  expect(await loginWithNewKey()).toEqual({ error });
+  expect(now()).toEqual([null, null]);
+});
+
+test("키를 바꾸다 되돌리지도 못하면 저장된 키와 다른 끝 4자리가 남아 연결 안 됨이 된다", async () => {
+  pickKey();
+  Object.assign(fake, { broken: ["save"], failRename: [2] });
+  expect(await loginWithNewKey()).toEqual({ error: "failed" });
+  expect(now()).toEqual([{ method: "key", last4: "ABCD" }, OLD]);
+
+  // 화면에 보인 ABCD를 지우려 해도 실제로 저장된 OLD1은 지우지도 다시 쓰지도 않고, 남은 키로 다시 확인받는다.
+  Object.assign(fake, { broken: [], failRename: [] });
+  expect(await disconnect(seen())).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+  expect(currentLogin().source).toBeUndefined();
+  expect(await leftKey()).toMatchObject({ last4: "OLD1" });
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+});
+
+test("키를 바꾸다 멈춘 뒤 SSO로 바꾸면 확인받지 않은 키를 지우지 않고 남았다고 알린다", async () => {
+  pickKey();
+  Object.assign(fake, { broken: ["save"], failRename: [2] });
+  await loginWithNewKey();
+  Object.assign(fake, { broken: [], failRename: [] });
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+});
+
+test("저장된 키를 알아볼 수 없으면 바로 지우지 않고 남은 키로 다시 확인받는다", async () => {
+  pickKey();
+  fake.saved = JSON.stringify({ accessKeyId: OLD, secretAccessKey: "old" }); // id가 없던 때의 모양
+  expect(await disconnect(seen())).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+});
+
+test.each([
+  ["SSO 로그인", loginWithSso],
+  ["연결 끊기", () => disconnect(seen())],
+])("%s 중 선택 파일을 쓰지 못하거나 키를 지우지 못하면 키와 선택이 남는다", async (_, run) => {
+  pickKey();
+  fake.failRename = [1];
+  expect(await run()).toEqual({ error: "failed" });
+  expect(now()).toEqual(KEY_OLD);
+
+  for (const broken of ["read", "delete"]) {
+    Object.assign(fake, { failRename: [], broken: [broken] });
+    expect(await run()).toEqual({ error: "key-left" });
+    expect(now()).toEqual(KEY_OLD);
+  }
+});
+
+test("남은 키는 사용자가 지울 때까지 기억하고, 지우면 지금 연결은 그대로 둔다", async () => {
+  pickKey();
+  Object.assign(fake, { broken: ["delete"], failRename: [2] });
+  expect(await loginWithSso()).toEqual({ error: "failed" });
+  const LEFT = [{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD];
+  expect(now()).toEqual(LEFT);
+  expect(currentLogin().keyLeft).toBe(true);
+  fake.failRename = [];
+  expect(await forgetKey(await seenLeft())).toEqual({ error: "key-left" });
+  expect(now()).toEqual(LEFT);
+  fake.broken = [];
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+});
+
+test("저장소가 던지지 않고 거짓만 돌려줘도 키가 남아 있으면 지우지 못한 것으로 본다", async () => {
+  pickKey();
+  fake.keeps = true;
+  expect(await disconnect(seen())).toEqual({ error: "key-left" });
+  expect(now()).toEqual(KEY_OLD);
+
+  writeChoice({ id: OLD_ID, method: "none", keyLeft: true });
+  expect(await forgetKey(await seenLeft())).toEqual({ error: "key-left" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+});
+
+test("지울 키가 이미 없어 거짓을 돌려주면 지운 것으로 본다", async () => {
+  writeChoice({ id: OLD_ID, method: "none", keyLeft: true });
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+});
+
+test("선택 파일이 없고 키 저장소가 고장 나도 SSO로 로그인하고 끊지만, 키가 남았을 수 있다고 기억한다", async () => {
+  pickKey();
+  rmSync(join(home, ".batchman"), { recursive: true });
+  fake.broken = ["read", "save", "delete"];
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+  expect(await disconnect(seen())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+  fake.broken = [];
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+});
+
+test("키를 쓴 적이 없고 저장소가 멀쩡하면 남은 키가 있다고 하지 않는다", async () => {
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+});
+
+test("남은 키를 확인하는 사이 새 키로 로그인했으면 새 키를 지우지 않는다", async () => {
+  writeChoice({ id: OLD_ID, method: "none", keyLeft: true });
+  const before = await seenLeft();
+  expect(await loginWithNewKey()).toEqual({ ok: true });
+  expect(await forgetKey(before)).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "key", last4: "ABCD" }, ID]);
+});
+
+test("선택 파일이 깨졌으면 키가 남았을 수 있다고 본다", async () => {
+  pickKey();
+  writeFileSync(join(home, ".batchman", "aws-login.json"), "{");
+  expect(currentLogin().keyLeft).toBe(true);
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+});
+
+/** 선택 파일이 사라진 뒤 SSO로 로그인해 전에 쓰던 키가 남은 상태. */
+async function leaveOldKey() {
+  pickKey();
+  rmSync(join(home, ".batchman"), { recursive: true });
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual(SSO_LEFT);
+}
+const SSO_LEFT = [{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD];
+
+test.each([[[1]], [[2]], [[1, 2]]])("선택 파일을 %j번째에 읽지 못해도 지금 연결을 잃지 않는다", async (failRead) => {
+  await leaveOldKey();
+  const target = await seenLeft();
+  Object.assign(fake, { failRead, reads: 0 });
+  const result = await forgetKey(target);
+  fake.failRead = [];
+  // 한 번만 읽으므로 두 번째 읽기는 없다.
+  if (failRead.includes(1)) {
+    expect(result).toEqual({ error: "failed" });
+    expect(now()).toEqual(SSO_LEFT);
+  } else {
+    expect(result).toEqual({ ok: true });
+    expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+  }
+});
+
+test.each([
+  ["읽지 못함", () => (fake.failRead = [1, 2, 3])],
+  ["깨짐", () => writeFileSync(join(home, ".batchman", "aws-login.json"), "{")],
+])("예전 모양의 파일에서 연 확인으로 그사이 저장한 새 키를 지우지 않는다: %s", async (how, breakFile) => {
+  pickKey();
+  writeFileSync(join(home, ".batchman", "aws-login.json"), '{"method":"none"}');
+  const before = await seenLeft();
+  expect(await loginWithNewKey()).toEqual({ ok: true });
+  fake.reads = 0;
+  breakFile();
+  expect(await forgetKey(before)).toEqual({ error: how === "깨짐" ? "changed" : "failed" });
+  expect(JSON.parse(fake.saved!).accessKeyId).toBe(ID);
+});
+
+test("선택 파일을 읽지 못하면 로그인도 끊기도 아무것도 바꾸지 않는다", async () => {
+  pickKey();
+  const target = seen();
+  for (const run of [() => disconnect(target), loginWithSso, loginWithNewKey]) {
+    Object.assign(fake, { failRead: [1], reads: 0 });
+    expect(await run()).toEqual({ error: "failed" });
+    fake.failRead = [];
+    expect(now()).toEqual(KEY_OLD);
+  }
+});
+
+test("남은 키가 없다고 적힌 연결에서는 키를 지우지 않는다", async () => {
+  await leaveOldKey();
+  pickSso();
+  expect(await forgetKey(await seenLeft())).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, OLD]);
+});
+
+test("id가 같아도 끝 4자리가 화면과 다르면 지우지 않는다", async () => {
+  const fakeEnd = () => writeChoice({ id: OLD_ID, method: "key", last4: "FAKE" });
+  pickKey();
+  fakeEnd();
+  expect(await disconnect(seen())).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+
+  fakeEnd();
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(now()).toEqual(SSO_LEFT);
+});
+
+test("이미 끊은 키는 새 키를 저장하다 실패해도 다시 선택되지 않는다", async () => {
+  await leaveOldKey();
+  expect(await disconnect(seen())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+  Object.assign(fake, { broken: ["save"], failRename: [2], renames: 0 });
+  expect(await loginWithNewKey()).toEqual({ error: "failed" });
+  Object.assign(fake, { broken: [], failRename: [] });
+  expect(await disconnect(seen())).toEqual({ error: "changed" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+  expect(currentLogin().source).toBeUndefined();
+});
+
+test.each([
+  ["비밀 키 없음", { id: OLD_ID, accessKeyId: OLD }],
+  ["짧은 ID", { id: OLD_ID, accessKeyId: "OLD1", secretAccessKey: "old" }],
+  ["숫자 ID", { id: OLD_ID, accessKeyId: 12345678901234567, secretAccessKey: "old" }],
+  ["다른 모양의 id", { id: "../x", accessKeyId: OLD, secretAccessKey: "old" }],
+])("저장소 항목의 모양이 틀리면 쓰지 않고, 그 값을 선택 파일에 옮기지 않는다: %s", async (_, item) => {
+  pickKey();
+  fake.saved = JSON.stringify(item);
+  await expect((currentLogin().source as () => Promise<unknown>)()).rejects.toMatchObject({
+    name: "CredentialsProviderError",
+  });
+  expect(await leftKey()).toEqual({ tag: expect.stringMatching(/^[\da-f]{64}$/), last4: undefined });
+  expect(await disconnect(seen())).toEqual({ error: "changed" });
+  expect(readChoice()).toEqual({ id: expect.not.stringContaining("x"), method: "none", keyLeft: true });
+  expect(fake.saved).not.toBeNull();
+});
+
+test("남은 키를 물을 때 비밀 키나 전체 ID를 돌려주지 않는다", async () => {
+  pickKey();
+  expect(await leftKey()).toEqual({ tag: expect.stringMatching(/^[\da-f]{64}$/), last4: "OLD1" });
+  fake.broken = ["read"];
+  expect(await leftKey()).toEqual({ error: "key-left" });
+});
