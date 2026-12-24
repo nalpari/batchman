@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getAllowedUser } from "@/lib/auth";
 import { getRecentRuns } from "@/lib/runs";
+import { AwsConnection } from "./aws-status";
 import { Brand } from "./brand";
 import { Lead } from "./lead";
 import { Night } from "./night";
@@ -22,6 +23,7 @@ export default async function Home() {
       <header className="top">
         <Brand href="/" />
         <span className="dim ml-auto">{ENV.toUpperCase()} 환경</span>
+        <AwsConnection />
       </header>
       <main>
         <Lead recent={recent} />
