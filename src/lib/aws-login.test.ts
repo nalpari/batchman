@@ -17,6 +17,8 @@ const { fake } = vi.hoisted(() => ({
     saved: null as string | null,
     /** 키 저장소에서 고장 난 동작. */
     broken: [] as ("read" | "save" | "delete")[],
+    /** 던지지 않고 거짓만 돌려주며 지우지 못한다. */
+    keeps: false,
     /** 선택 파일을 바꾸려는 몇 번째 시도를 실패시킬지. 1부터 센다. */
     failRename: [] as number[],
     renames: 0,
@@ -64,7 +66,9 @@ vi.mock("@napi-rs/keyring", () => ({
     };
     deletePassword = () => {
       if (fake.broken.includes("delete")) throw new Error("locked");
+      if (fake.keeps || fake.saved === null) return false;
       fake.saved = null;
+      return true;
     };
   },
 }));
@@ -117,7 +121,7 @@ beforeEach(() => {
   vi.stubEnv("AWS_CONFIG_FILE", undefined);
   vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", undefined);
   vi.stubEnv("AWS_PROFILE", undefined);
-  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], failRename: [], renames: 0, failRead: [], reads: 0 });
+  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0 });
   globalThis.batchmanAwsWork = undefined;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
@@ -402,6 +406,23 @@ test("남은 키는 사용자가 지울 때까지 기억하고, 지우면 지금
   fake.broken = [];
   expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
   expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+});
+
+test("저장소가 던지지 않고 거짓만 돌려줘도 키가 남아 있으면 지우지 못한 것으로 본다", async () => {
+  pickKey();
+  fake.keeps = true;
+  expect(await disconnect(seen())).toEqual({ error: "key-left" });
+  expect(now()).toEqual(KEY_OLD);
+
+  writeChoice({ id: OLD_ID, method: "none", keyLeft: true });
+  expect(await forgetKey(await seenLeft())).toEqual({ error: "key-left" });
+  expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
+});
+
+test("지울 키가 이미 없어 거짓을 돌려주면 지운 것으로 본다", async () => {
+  writeChoice({ id: OLD_ID, method: "none", keyLeft: true });
+  expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
 });
 
 test("선택 파일이 없고 키 저장소가 고장 나도 SSO로 로그인하고 끊지만, 키가 남았을 수 있다고 기억한다", async () => {

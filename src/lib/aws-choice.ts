@@ -138,5 +138,7 @@ export async function savedKey(id: string, last4: string): Promise<AwsKey> {
 }
 
 export async function deleteKey() {
-  (await keyEntry()).deletePassword();
+  const entry = await keyEntry();
+  // 거짓은 지울 항목이 없었다는 뜻이다. 그런데도 남아 있으면 지우지 못한 것이다.
+  if (!entry.deletePassword() && entry.getPassword() !== null) throw new Error("delete failed");
 }
