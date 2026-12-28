@@ -1,0 +1,209 @@
+import { expect, test } from "vitest";
+import { MAX_CHARS, trimLog } from "./trim-log";
+
+const at = Date.parse("2026-01-02T05:05:06Z");
+const spring = (level: string, text: string, logger = "c.s.b.SampleService") =>
+  `2026-01-02T14:05:06.123+09:00 ${level.padStart(5)} 1 --- [sample-app] [           main] ${logger} : ${text}`;
+const frames = (count: number) => Array.from({ length: count }, (_, i) => `\tat com.sample.Service.run${i}(Service.java:${i})`);
+const trim = (lines: string[]) => trimLog(lines.map((message) => ({ at, message })));
+
+test("원인이 적힌 WARN과 예외 메시지, Caused by를 원래 줄 번호로 남기고 스택은 센다", () => {
+  const noise = Array.from({ length: 40 }, () => spring("INFO", "noise"));
+  const { lines, text } = trim([
+    spring("INFO", "Running default command line with: [baseAt=SCHEDULED]", "o.s.JobLauncherApplicationRunner"),
+    ...noise,
+    spring("WARN", "문서 등록 실패: payKey=sample, status=500"),
+    "java.lang.IllegalStateException: 응답을 해석하지 못했습니다. doc_no=12",
+    ...frames(61),
+    spring("ERROR", "Encountered an error executing step aStep in job aJob"),
+    ...frames(3),
+    "Caused by: java.lang.IllegalArgumentException: 틀림",
+    "\t... 17 common frames omitted",
+    ...noise,
+  ]);
+  expect(lines[0]).toEqual({
+    n: 1,
+    time: "14:05:06",
+    level: "INFO",
+    logger: "JobLauncherApplicationRunner",
+    text: "Running default command line with: [baseAt=SCHEDULED]",
+  });
+  expect(lines).toContainEqual(expect.objectContaining({ n: 42, level: "WARN", text: "문서 등록 실패: payKey=[비밀], status=500" }));
+  expect(lines.map(({ n }) => n)).toEqual(expect.arrayContaining([41, 43, 105, 109]));
+  expect(text).toContain("(스택 61줄 생략)\n105 14:05:06 ERROR SampleService: Encountered");
+  expect(text).toContain("109 14:05:06 Caused by: java.lang.IllegalArgumentException: 틀림\n(스택 1줄, 다른 줄 25줄 생략)");
+  expect(text).not.toMatch(/sample-app|com\.sample/);
+});
+
+const BLOCKS: [name: string, lines: string[], leaked: RegExp, marker: string][] = [
+  ["Bearer 토큰", ["Authorization: Bearer firstPart", "secretTailAlpha"], /firstPart|secretTail/, "[비밀 1줄 생략]"],
+  ["JWT", ["Caused by: JwtException: eyJhbGciOiJub25lIn0.", "YWJjZGVmZ2hpamts.bXlTaWc"], /eyJ|YWJj/, "[비밀 1줄 생략]"],
+  [
+    "PEM",
+    ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG/wBAQEFAASCBKcwggSjAgEAAoIBAQC", "abcd", "-----END PRIVATE KEY-----"],
+    /MIIE|abcd/,
+    "[비밀 3줄 생략]",
+  ],
+  ["빈 비밀번호 다음 줄", ["password=", "admin!"], /admin/, "[비밀 1줄 생략]"],
+  ["빈 비밀번호 다음 줄의 공백", ["password:", "", "admin user"], /admin/, "[비밀 2줄 생략]"],
+  ["빈 비밀번호 다음 줄의 한글", ["password=", "하늘바다!"], /하늘/, "[비밀 1줄 생략]"],
+  ["빈 라벨 다음 줄", ["orderNo=", "foo bar"], /foo|bar/, "[값 1줄 생략]"],
+  ["JSON 본문", ["responseBody={", ' "names":[', ' "KIM_MIN_SU",', " 234,", " 345", " ]", "}"], /KIM|234|345/, "responseBody=[본문 7줄 생략]"],
+  ["라벨 없는 JSON", ["보낸 값", "{", '  "receiver": "x",', "  홍길동", "}"], /홍길동/, "[본문 4줄 생략]"],
+  ["앞에 진단이 있는 본문", ['응답 오류 status=500 responseBody={"a":1,', ' "b":"홍길동"}'], /홍길동/, "응답 오류 status=500 responseBody=[본문 2줄 생략]"],
+  ["XML 본문", ["requestBody=", "<orders>", "<name>", "홍길동", "</name>", "</orders>"], /홍길동/, "requestBody=[본문 6줄 생략]"],
+  ["날짜로 시작하는 본문", ["requestBody=", "2026-01-02 00:00:00,park.Hana,123"], /2026-01-02 00|park|Hana/, "requestBody=[본문 2줄 생략]"],
+  ["###이 든 본문", ["responseBody=", "### PAYLOAD", "李小龍", "END"], /李|PAYLOAD/, "responseBody=[본문 4줄 생략]"],
+  ["PEM 끝 표시가 든 본문", ["requestBody=", "a", "-----END X-----", "park.Hana"], /park|Hana/, "requestBody=[본문 4줄 생략]"],
+  ["날짜와 예외 이름이 든 JSON", ["responseBody={", "2026-01-01 00:00 홍길동", "AliceException", "minsu_user", "}"], /홍길동|Alice|minsu/, "[본문 5줄 생략]"],
+  ["첫 줄 뒤쪽에서 시작한 본문", [`${"가 ".repeat(2_000)}responseBody={`, ' "a":"홍길동", 김가나', "}"], /홍길동|김가나/, "[본문 3줄 생략]"],
+  ["URL 인코딩 본문", ["sent name%3Dhong%26a%3Db", "%26phone%3D01012345678 hong"], /hong|0101/, "[본문 2줄 생략]"],
+  [
+    "SQL",
+    ["### SQL: select customer from orders", " WHERE customer_id IN (12,34,56)", "   and name = 홍길동"],
+    /12,34|홍길동/,
+    "[SQL 2줄 생략]",
+  ],
+  ["여러 줄로 찍은 SQL", ["Hibernate:", "    select", "        a.id", "    where a.name = '홍길동'"], /홍길동/, "[SQL 3줄 생략]"],
+  ["MyBatis 파라미터", ["==> Parameters: 홍길동(String), 첫 줄", "둘째 줄 김가나(String)"], /홍길동|김가나|둘째/, "[값 1줄 생략]"],
+  ["라벨 다음 줄의 값", ["receiver:", "  김가나 010"], /김가나|010/, "[값 1줄 생략]"],
+  ["여러 줄 메시지", ['java.lang.IllegalStateException: message="홍길동', "김가나 010", '이영희"'], /홍길동|김가나|이영희/, "[글 2줄 생략]"],
+];
+const AFTER = "Caused by: java.lang.IllegalStateException: 틀림";
+test.each(BLOCKS)("줄을 나눠 찍은 값은 통째로 뺀다: %s", (_, block, leaked, marker) => {
+  const [first, ...rest] = block;
+  // 한 이벤트에 모두 담겨도, 줄마다 이벤트가 나뉘어도, 첫 줄이 Spring 형식이어도, 뒤에 오는 것이 새 기록이어도 같다.
+  for (const after of [AFTER, spring("ERROR", "틀림")]) {
+    const whole = [spring("ERROR", "실패"), ...block, after];
+    for (const { text } of [trim(whole), trimLog([{ at, message: whole.join("\n") }]), trim([spring("ERROR", first), ...rest, after])]) {
+      expect(text.replace(/^\d+ \d\d:\d\d:\d\d/gm, "")).not.toMatch(leaked);
+      expect(text.replace(/ …\([\d,]+자 생략\)/g, "")).toContain(marker);
+      expect(text).toContain("틀림");
+    }
+  }
+});
+
+test.each([
+  ["닫힌 JSON", ["requestBody={", ' "abc":123', "}"]],
+  ["중괄호가 든 글", ["requestBody={", ' "abc":"}{ [",', ' "b": [1]', "}"]],
+  ["닫힌 XML", ["requestBody=<a>", "<b>1</b>", "</a>"]],
+  ["한 줄 본문", ['responseBody={"a":1}']],
+  ["한 줄 글", ["memo=ok"]],
+  ["빈 비밀번호", ["password=", "admin!"]],
+  ["닫힌 따옴표", ['message="가', '나"']],
+  ["SQL", ["### SQL: select a from t", " where b = 1"]],
+])("끝난 값 뒤의 진짜 오류는 남긴다: %s", (_, block) => {
+  const errors = ["ERROR: permission denied for table orders", 'ERROR: column "zip2" does not exist', "HTTP 500"];
+  const { text } = trim([spring("ERROR", "실패"), ...block, ...errors]);
+  for (const error of errors) expect(text).toContain(error);
+});
+
+const CAUSES: [name: string, lines: string[], kept: string[]][] = [
+  [
+    "파라미터 누락",
+    [
+      "Caused by: org.springframework.batch.core.job.parameters.InvalidJobParametersException: 전체 복사는 requestId와 dryRun=N을 같이 넣어야 합니다. requestId=771, dryRun=null",
+    ],
+    ["InvalidJobParametersException: 전체 복사는 requestId와 dryRun=N을 같이 넣어야 합니다. requestId=[식별자], dryRun=null"],
+  ],
+  [
+    "컬럼 없음",
+    [
+      '### Error updating database.  Cause: org.postgresql.util.PSQLException: ERROR: column "shade_type2" of relation "color_sample" does not exist',
+      "### SQL: insert into color_sample as s (shade_no, shade_type2) values (?, ?)",
+      " on conflict (shade_no) do update set shade_type2 = '비밀'",
+      '### Cause: org.postgresql.util.PSQLException: ERROR: column "shade_type2" of relation "color_sample" does not exist',
+    ],
+    ['Cause: org.postgresql.util.PSQLException: ERROR: column "shade_type2" of relation "color_sample" does not exist', "### SQL: insert into color_sample as s (shade_no, shade_type2) values (?, ?)"],
+  ],
+  [
+    "권한 없음",
+    [
+      "a.b.AccessDeniedException: User: arn:aws:sts::123456789012:assumed-role/sample/abc is not authorized to perform: s3:GetObject on resource: arn:aws:ecs:r:123456789012:task/c/t because no identity-based policy allows the s3:GetObject action",
+      "ERROR: permission denied for table orders",
+    ],
+    ["is not authorized to perform: s3:GetObject on resource: [ARN] because no identity-based policy allows", "ERROR: permission denied for table orders"],
+  ],
+  [
+    "외부 API 500",
+    [
+      spring("WARN", "문서 등록 실패: payKey=sample_abc, amount=35000, status=500, code=REQUEST_FAILED_ON_SERVER, message=조금 뒤에 다시 시도해 주십시오."),
+      "java.lang.IllegalStateException: 등록 요청이 끝났는지 모릅니다(저장됐는지 불분명함). doc_no=2026123, code=UNKNOWN, message=HTTP_500 내부",
+      '외부 창고 API 응답 500: {"Message":"Something went wrong"}',
+    ],
+    ["문서 등록 실패: payKey=[비밀], amount=[금액], status=500, code=REQUEST_FAILED_ON_SERVER", "등록 요청이 끝났는지 모릅니다(저장됐는지 불분명함). doc_no=[식별자], code=UNKNOWN, message=HTTP_500", "외부 창고 API 응답 500: [본문"],
+  ],
+];
+test.each(CAUSES)("가린 뒤에도 원인을 읽을 수 있다: %s", (_, block, kept) => {
+  const { text } = trim([spring("ERROR", "Encountered an error executing step aStep in job aJob"), ...block]);
+  for (const part of kept) expect(text).toContain(part);
+  expect(text).not.toMatch(/771|비밀'|1234567|sample_abc|35000|2026123|Something/);
+});
+
+test("자바의 제네릭은 본문의 태그가 아니다", () => {
+  expect(trim([spring("ERROR", "List<String> 변환 실패"), "다음 줄 설명"]).text).toMatch(/List<String> 변환 실패\n.*다음 줄 설명/);
+});
+
+test("본문이 닫힌 줄의 뒤에 붙은 오류도 남긴다", () => {
+  const { text } = trim([spring("ERROR", "requestBody={"), ' "a":"홍길동"', "} ERROR: permission denied for table orders"]);
+  expect(text).toContain("[본문 3줄 생략]");
+  expect(text).toContain("ERROR: permission denied for table orders");
+  expect(text).not.toContain("홍길동");
+});
+
+test("Spring Boot가 시작에 실패한 이유는 라벨 다음 줄이어도 남긴다", () => {
+  const { text } = trim([spring("ERROR", ""), "APPLICATION FAILED TO START", "Description:", "", "Parameter 0 of constructor required a bean that could not be found."]);
+  expect(text).toContain("Parameter 0 of constructor required a bean that could not be found.");
+});
+
+test("시작 줄이 뽑히지 않아도 이어지는 줄은 나가지 않는다", () => {
+  const { text } = trim([
+    spring("INFO", "responseBody={"),
+    ...Array.from({ length: 30 }, () => ' "KIM_MIN_SU",'),
+    spring("ERROR", "실패"),
+  ]);
+  expect(text).not.toContain("KIM");
+});
+
+test("로거 자리의 글도 가리고, 등급은 정해진 것만 받는다", () => {
+  const { lines, text } = trim([
+    "2026-01-01T00:00:00 ERROR 1 --- [app] [main] x.token=sharedSecret : broken",
+    `2026-01-01T00:00:00 ${"A".repeat(25_000)} 1 --- [x] [y] Test : failed`,
+    "2026-01-01T00:00:00 ERROR 1 --- [app] [main] x.AKIA0000000000000000 : broken",
+    "2026-01-01T00:00:00 ERROR 1 --- [app] [main] x.KimMinSu : broken",
+    "2026-01-01T00:00:00 KIMMINSU 1 --- [x] [y] Test : failed",
+  ]);
+  expect(text).not.toMatch(/sharedSecret|KIMMINSU|AAAA|AKIA|KimMinSu/);
+  expect(lines.map(({ level }) => level)).toEqual(["ERROR", undefined, "ERROR", "ERROR", undefined]);
+  expect(text.length).toBeLessThanOrEqual(MAX_CHARS);
+});
+
+test("한도는 15,000자이고, 아무리 길어도 처음과 마지막 오류, Caused by, 끝줄을 남긴다", () => {
+  expect(MAX_CHARS).toBe(15_000);
+  const { lines, text } = trim([
+    ...Array.from({ length: 3_000 }, () => spring("WARN", `지나침 ${"가".repeat(80)}`)),
+    `Caused by: org.sample.SampleException: ${"긴 글 ".repeat(10_000)}끝`,
+    ...Array.from({ length: 3_000 }, () => spring("ERROR", "실패")),
+    spring("INFO", "Shutdown completed."),
+  ]);
+  expect(text.length).toBeLessThanOrEqual(MAX_CHARS);
+  expect(text.length).toBeGreaterThan(MAX_CHARS * 0.8);
+  expect(lines.map(({ n }) => n)).toEqual(expect.arrayContaining([1, 3001, 6001, 6002]));
+  expect(text).toMatch(/다른 줄 [\d,]+줄 생략/);
+});
+
+test("긴 줄이 많아도 서버를 오래 붙잡지 않는다", () => {
+  const started = performance.now();
+  trim(Array.from({ length: 200 }, () => spring("ERROR", "a-".repeat(50_000))));
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
+
+test("한 이벤트에 여러 줄이 있거나 형식이 달라도 읽고, 제어 문자는 뺀다", () => {
+  const { lines } = trim(["\u001b[31m첫 줄\u0000\u001b[0m\nException in thread main java.lang.OutOfMemoryError: heap\n", "2026-01-02 ERROR 실패"]);
+  expect(lines.map(({ n, level, text }) => [n, level, text])).toEqual([
+    [1, undefined, "첫 줄"],
+    [2, undefined, "Exception in thread main java.lang.OutOfMemoryError: heap"],
+    [3, "ERROR", "2026-01-02 ERROR 실패"],
+  ]);
+  expect(trim([]).lines).toEqual([]);
+});
