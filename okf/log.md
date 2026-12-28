@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+* **Update**: 수정 프롬프트의 검사를 다시 엄격하게 하고 통째로 버리는 대신 걸린 문장만 빼는 것과, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 호출이나 재시도가 어떻게 되는지 서술하는 문장을 통과시키는 기준과, `pnpm analyze:try`가 확인한 점을 버린 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 코드가 하는 일의 설명과 다시 실행하라는 말을 구분하고, 답 전체 대신 그 문장만 빼는 것과 `pnpm analyze:try`가 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 로그인과 저장소 연결을 기다리는 동안 머리글에 하는 중이라고 보이고 누르지 못하게 한 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
 * **Update**: 다시 받다가 꺼진 실행을 자동 분석이 이어받을 때 표시를 비우는 것과, 다시 받을 때마다 화면을 새로 확인하는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영하고 고치지 않기로 한 한계를 더함.
 * **Update**: 실패한 실행 하나의 분석을 버튼으로 다시 받는 기능과 `redo_analysis()`를 [AI 원인 분석](development/ai-analysis.md)에, `redo` 동작을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
 * **Update**: 새 Supabase 프로젝트에 한 번에 실행할 SQL을 만드는 `pnpm db:sql`을 [실행 기록 수집](development/collector.md)에 추가.
