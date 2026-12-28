@@ -8,6 +8,9 @@ import { LOG_FILTER } from "./runs.ts";
 /** 메모리를 다 쓰지 않게 이보다 긴 로그는 읽다가 그만둔다. 보통은 수백 줄, 수십 KB다. */
 const MAX_LINES = 200_000;
 const MAX_BYTES = 20 * 1024 * 1024;
+/** 조건 없이 스트림을 찾을 때 읽는 양과 시간. 한 쪽은 1MB까지다. 로그가 많은 그룹을 끝까지 훑지 않는다. */
+const MAX_PAGES = 30;
+const SEARCH_LIMIT = 60_000;
 
 /**
  * AWS 조회. 읽기 명령만 쓴다. `client`의 자격 증명을 비우면 SDK의 기본 순서로 찾는다.
@@ -70,23 +73,24 @@ export function createAws(
     /**
      * 실행 한 건의 로그 전체. 앱의 원인 분석만 쓴다. 못 찾으면 null.
      * 스트림 이름의 접두사는 설정에 없어, 그 시간대의 줄에서 태스크 ID로 끝나는 스트림을 찾는다.
+     * 앱이 뜨다가 멈추면 판정에 쓰는 줄이 하나도 없을 수 있다. 그때는 조건 없이 한 번 더 찾는다.
      */
     async runLog(env: BatchEnv, id: string, since: Date, until: Date) {
-      const found = paginateFilterLogEvents(
-        { client: logs },
-        {
-          logGroupName: env.logGroup,
-          startTime: since.getTime(),
-          endTime: until.getTime(),
-          filterPattern: LOG_FILTER,
-        },
-        { abortSignal },
-      );
-      let logStreamName: string | undefined;
-      for await (const { events } of found) {
-        logStreamName = events?.find((e) => e.logStreamName?.endsWith(`/${env.container}/${id}`))?.logStreamName;
-        if (logStreamName) break;
-      }
+      const find = async (filterPattern?: string) => {
+        const pages = paginateFilterLogEvents(
+          { client: logs },
+          { logGroupName: env.logGroup, startTime: since.getTime(), endTime: until.getTime(), filterPattern },
+          { abortSignal },
+        );
+        const deadline = Date.now() + SEARCH_LIMIT;
+        let count = 0;
+        for await (const { events } of pages) {
+          const name = events?.find((e) => e.logStreamName?.endsWith(`/${env.container}/${id}`))?.logStreamName;
+          if (name) return name;
+          if (!filterPattern && (++count >= MAX_PAGES || Date.now() >= deadline)) return;
+        }
+      };
+      const logStreamName = (await find(LOG_FILTER)) ?? (await find());
       if (!logStreamName) return null;
 
       const lines: { at: number; message: string }[] = [];
