@@ -19,10 +19,13 @@ sources:
 
 # 개요
 
-배치 실행과 실패 원인을 보는 웹 앱이다. 지금은 로그인(`/login`)과 지난 24시간의 실행 요약과 도표를 보이는 첫 화면(`/`)이 있다. 실행 기록은 [수집기](../development/collector.md)가 쌓는다. 로그인은 [로그인과 접근 확인](../development/auth.md)을 따른다.
+배치 실행과 실패 원인을 보는 웹 앱이다. 지금은 로그인(`/login`)과 지난 24시간의 실행 요약과 도표를 보이는 첫 화면(`/`)이 있다. 실행 기록은 [수집기](../development/collector.md)가 쌓는다. 로그인은 [로그인과 접근 확인](../development/auth.md)을 따른다. 자기 PC에서 켜면 첫 화면에 [AWS 연결 상태](../development/aws-connection.md)도 보인다.
 
 - Next.js 16.5 (App Router, `src/app`), React 19.3, Tailwind CSS v4, TypeScript[^package-json]
 - Supabase 클라이언트(`@supabase/ssr`, `@supabase/supabase-js`)를 [로그인](../development/auth.md)에 쓴다.[^package-json]
+- AWS SDK(`@aws-sdk/client-sts`, `@aws-sdk/credential-providers`)를 [AWS 연결 상태](../development/aws-connection.md)에 쓴다.[^package-json]
+- `@smithy/core`의 설정 파서로 AWS 프로필 목록을 읽는다.[^package-json]
+- `@napi-rs/keyring`으로 AWS 키를 [OS 자격 증명 저장소](../development/aws-connection.md)에 보관한다.[^package-json]
 - React Compiler, Cache Components, Partial Prefetching 활성[^next-config]
 - pnpm 워크스페이스. 웹은 루트, 수집기는 `collector/` 패키지다.
 - import 별칭: `@/*` → `src/*`

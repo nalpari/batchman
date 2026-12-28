@@ -1,0 +1,39 @@
+import { getAllowedUser } from "@/lib/auth";
+import { ssoProfiles } from "@/lib/aws-choice";
+import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "@/lib/aws-login";
+import { isLocalRequest } from "@/lib/local";
+
+/** 브라우저는 POST에 언제나 Origin을 붙인다. 포트가 다른 같은 PC의 사이트도 막는다. */
+function isFromThisSite({ headers, url }: Request) {
+  return headers.get("origin") === `${new URL(url).protocol}//${headers.get("host")}`;
+}
+
+/**
+ * AWS 로그인 동작은 모두 여기로만 들어온다.
+ * 서버 액션으로 만들지 않는다. `next dev`가 서버 액션의 인자를 터미널에 찍어 비밀 키가 남는다.
+ */
+export async function POST(request: Request) {
+  if (!isFromThisSite(request) || !(await isLocalRequest()) || !(await getAllowedUser())) {
+    return new Response(null, { status: 403 });
+  }
+  const body = await request.json().catch(() => null);
+  switch (body?.action) {
+    case "profiles":
+      return Response.json({ profiles: await ssoProfiles() });
+    case "sso":
+      return Response.json(await startSso(body.profile));
+    case "progress":
+      return Response.json(ssoProgress());
+    case "cancel":
+      return Response.json(cancelSso());
+    case "key":
+      return Response.json(await loginWithKey(body.accessKeyId, body.secretAccessKey));
+    case "disconnect":
+      return Response.json(await disconnect(body));
+    case "left":
+      return Response.json(await leftKey());
+    case "forget":
+      return Response.json(await forgetKey(body));
+  }
+  return new Response(null, { status: 400 });
+}
