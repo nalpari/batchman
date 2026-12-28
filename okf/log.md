@@ -1,7 +1,17 @@
 # Directory Update Log
 
+## 2026-12-28
+
+* **Update**: 지난 실행 하나로 분석을 시험하는 `pnpm analyze:try`와, 세 번째 리뷰에서 나왔지만 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영. [batchman](projects/batchman.md)의 명령에도 추가.
+* **Update**: 두 번째 리뷰를 반영해 이름표가 붙은 값을 먼저 가리는 것, 본문이 닫히는 곳을 찾는 규칙, 재실행 안내 문구, 403 처리, 환경 행 잠금, 화면을 다시 확인하는 규칙, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 자동 수집을 매시 0분부터 10분마다 한 번으로 바꾼 것을 [실행 기록 수집](development/collector.md)에, 안전한 것만 남기는 가리기, 15,000자 한도, 여러 PC를 합친 분석 한도, 키 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 리뷰를 반영해 재실행을 권하는 답을 통째로 보류하는 것, 답의 형식을 엄격히 확인하는 것, AI에 보낸 뒤 멈춘 시도를 횟수에 넣는 것, 배정과 종료 때 다시 확인하는 조건, 진행을 놓치지 않는 규칙을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Creation**: 실패한 실행의 원인을 AI로 분석해 저장하고 보이는 기능을 추가하고 [AI 원인 분석](development/ai-analysis.md)을 추가. [실행 기록 수집](development/collector.md)에 수집 뒤에 이어지는 분석과 토큰 갱신 기준을, [AWS 연결 상태와 로그인](development/aws-connection.md)에 API와 연결이 바뀔 때의 처리를, [batchman](projects/batchman.md)에 새 화면을 반영.
+
 ## 2026-12-24
 
+* **Update**: 리뷰를 반영해 앱 수집을 열린 환경(`app_collect`)으로 제한하고 여는 방법, 두 함수로만 시작하고 끝내는 것, 연결이 바뀌면 멈추는 것, 10분 간격과 다시 확인하는 규칙, 종료 사유 가리기를 [실행 기록 수집](development/collector.md)에 반영. [AWS 연결 상태와 로그인](development/aws-connection.md)도 맞춤.
+* **Update**: 첫 화면에서 직접 수집하는 버튼과 자동 수집을 추가하고, 준비할 것, 흐름, 동시 수집 조정, 쓰기 권한을 [실행 기록 수집](development/collector.md)에 반영. [AWS 연결 상태와 로그인](development/aws-connection.md)의 API와 [batchman](projects/batchman.md)의 개요도 맞춤.
 * **Update**: 세 번째 리뷰를 반영해 선택 파일을 읽지 못할 때의 규칙, 지우기 전 확인 조건, 남은 키를 `tag`로 확인하는 것, 키를 바꾸다 멈췄을 때 저장된 키를 다시 쓰지 않는 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
 * **Update**: 두 번째 리뷰를 반영해 고를 때마다 만드는 `id`로 지울 키를 확인하는 것, 남은 키 지우기, 프로필 목록을 `~/.aws/config`로 제한한 것, 요청 제한 시간을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
 * **Update**: 리뷰를 반영해 `Host` 확인, SSO를 골랐을 때 SSO로만 찾는 것, 키를 바꾸거나 지우다 실패했을 때의 규칙, 연결 끊기 전 대상 확인, SDK 파서로 읽는 프로필 목록, 로그인 중 표시를 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
