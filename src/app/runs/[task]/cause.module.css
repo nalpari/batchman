@@ -7,6 +7,12 @@
 .keep { white-space: nowrap; }
 .why p + p { margin-top: 6px; }
 .notice { display: inline-block; margin-top: 18px; padding: 6px 12px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; }
+.redo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 18px; }
+.redo p, p.redo { color: var(--dim); font-size: 14px; }
+.redo button:disabled { opacity: .5; cursor: default; }
+.redo .redoError { flex-basis: 100%; }
+.redo .redoError, .stale { color: var(--fail-text); }
+.stale { margin-top: 14px; }
 
 .chip { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; margin: 0 2px 0 4px; border-radius: 50%; background: var(--fail-text); color: #fff; font: 700 12px/1 var(--ui); vertical-align: 2px; }
 a.chip::after { content: ""; position: absolute; inset: -9px; }
@@ -18,6 +24,14 @@ a.chip:hover { background: var(--ink); }
 .unknowns li { padding: 14px 0; border-bottom: 1px solid var(--line); }
 p.unknowns { padding-top: 14px; }
 .by { margin-top: 24px; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+
+.unknowns code { display: block; margin-top: 4px; color: var(--dim); font: 12.5px/1.6 var(--mono); overflow-wrap: anywhere; }
+
+.prompt { margin-top: 48px; }
+.prompt > p { margin-top: 4px; color: var(--dim); }
+.prompt > div { position: relative; margin-top: 16px; border-radius: 6px; background: #dcdfe1; }
+.prompt pre { max-height: 480px; overflow: auto; padding: 56px 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.7 var(--mono); }
+.prompt .copy { position: absolute; top: 10px; right: 10px; min-height: 34px; padding: 0 12px; font-size: 13px; }
 
 .tape { align-self: start; overflow: hidden; border-radius: 6px; background: var(--tape); color: #e3e6e8; }
 .tape :focus-visible { outline-color: #fff; }

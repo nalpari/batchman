@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { POST } from "./route";
 
-const { guard, login, collect, analyze } = vi.hoisted(() => ({
+const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
   guard: { local: true, user: {} as object | null },
   login: {
     startSso: vi.fn(() => ({ pending: true })),
@@ -15,7 +15,9 @@ const { guard, login, collect, analyze } = vi.hoisted(() => ({
   collect: {
     startCollect: vi.fn(async () => ({ pending: true })),
     collectProgress: vi.fn(() => ({ pending: true })),
+    startRedo: vi.fn(async () => ({ ok: true })),
   },
+  repo: { connectRepo: vi.fn(async () => ({ ok: true })), disconnectRepo: vi.fn(async () => ({ ok: true })) },
   analyze: { analyzeProgress: vi.fn(() => ({ running: false, done: 0 })) },
 }));
 vi.mock("@/lib/local", () => ({ isLocalRequest: async () => guard.local }));
@@ -23,6 +25,7 @@ vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => guard.user }));
 vi.mock("@/lib/aws-login", () => login);
 vi.mock("@/lib/collect", () => collect);
 vi.mock("@/lib/analyze", () => analyze);
+vi.mock("@/lib/repo", () => repo);
 vi.mock("@/lib/aws-choice", () => ({ ssoProfiles: async () => ["sample-sso"] }));
 
 beforeEach(() => {
@@ -39,7 +42,7 @@ const send = (body: unknown, origin: string | null = SITE) =>
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
-const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed"];
+const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed", "repo", "repo-off", "redo"];
 
 test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action) => {
   const closed = async (origin?: string | null) => {
@@ -54,7 +57,7 @@ test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action)
   guard.user = {};
   // 다른 사이트, 같은 PC의 다른 포트, 스킴만 다른 출처, 출처를 숨긴 요청
   for (const origin of ["https://evil.example", "http://localhost:4000", "https://localhost:3000", "null", "", null]) await closed(origin);
-  for (const call of Object.values({ ...login, ...collect, ...analyze })) expect(call).not.toHaveBeenCalled();
+  for (const call of Object.values({ ...login, ...collect, ...analyze, ...repo })) expect(call).not.toHaveBeenCalled();
 
   expect((await send({ action })).status).toBe(200);
 });
@@ -73,6 +76,12 @@ test("받은 값을 넘긴다", async () => {
   await send({ action: "collect", login: seen });
   await send({ action: "collect", auto: true });
   expect(collect.startCollect.mock.calls).toEqual([[false, seen], [true, {}]]);
+  await send({ action: "repo", kind: "github", address: "a/b", token: "t", id: "x" });
+  expect(repo.connectRepo).toHaveBeenCalledWith("github", "a/b", "t", "x");
+  await send({ action: "repo-off", id: "x" });
+  expect(repo.disconnectRepo).toHaveBeenCalledWith("x");
+  await send({ action: "redo", task: "t1" });
+  expect(collect.startRedo).toHaveBeenCalledWith("t1");
   await send({ action: "collected", job: "j" });
   expect(collect.collectProgress).toHaveBeenCalledWith("j");
 });

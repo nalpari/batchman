@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { fakeCodeCommit } from "./fake-codecommit";
 
 // `scripts/analyze-try.mjs`를 실제로 띄운다. AWS와 OpenRouter의 답만 흉내 낸다.
 const TASK = "0123456789abcdef0123456789abcdef";
 const message = (level: string, text: string) => `2026-01-02T14:05:06.123+09:00 ${level} 1 --- [app] [main] c.s.SampleClient : ${text}`;
-const ANSWER = { title: "외부 API가 503을 돌려줬습니다", points: [{ text: "요청이 실패했습니다.", lines: [1] }], cause_line: 1, unknowns: ["이유는 로그에 없습니다."] };
+const ANSWER = { title: "외부 API가 503을 돌려줬습니다", points: [{ text: "요청이 실패했습니다.", lines: [1] }], cause_line: 1, unknowns: ["이유는 로그에 없습니다."], prompt: "요청을 만드는 코드가 문제로 보입니다. 살펴보고 고쳐 주세요." };
 let server: Server;
 let home: string;
 let calls: { name: string; body: Record<string, unknown> }[];
@@ -24,13 +25,22 @@ beforeAll(async () => {
     for await (const chunk of request) text += chunk;
     const name = String(request.headers["x-amz-target"] ?? request.url).split(".").at(-1)!;
     calls.push({ name, body: text ? JSON.parse(text) : {} });
-    const events = [{ timestamp: 1, message: message("WARN", "실패: payKey=sample_pay, doc_no=8812, status=500") }];
-    const [status, body] = {
+    const events = [
+      { timestamp: 1, message: message("WARN", "실패: payKey=sample_pay, doc_no=8812, status=500") },
+      { timestamp: 1, message: "\tat com.sample.Client.send(Client.java:2)" },
+    ];
+    const repo = fakeCodeCommit({
+      name: "sample-app",
+      files: { "src/main/java/com/sample/Client.java": 'String apiKey = "hunter2";\nsend();' },
+      refs: { "refs/heads/main": "a".repeat(40), ["a".repeat(40)]: "a".repeat(40) },
+    });
+    const known: Record<string, [number, object]> = {
       FilterLogEvents: [logStatus, logStatus === 200 ? { events: [{ logStreamName: `p/app/${TASK}` }] } : { __type: "AccessDeniedException", message: "arn:aws:iam::123456789012:user/x" }],
       GetLogEvents: [200, { events: "nextToken" in calls.at(-1)!.body ? [] : events, nextForwardToken: "end" }],
       "/key": [200, { data: { limit_remaining: null } }],
       "/chat": [200, { choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1234, completion_tokens: 56, cost: 0.00021 } }],
-    }[name] as [number, object];
+    };
+    const [status, body] = known[name] ?? repo(name, calls.at(-1)!.body as Record<string, string>);
     response.writeHead(status, { "content-type": "application/x-amz-json-1.1" }).end(JSON.stringify(body));
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -96,15 +106,30 @@ test("설정이 없으면 빠진 이름만 알리고 끝난다", async () => {
 
 test("AI에 보낸 그대로의 가린 로그와 확인한 답, 사용량을 보이고 원문과 비밀 값은 보이지 않는다", async () => {
   const { code, out } = await run([TASK, "--at", "2026-01-02T16:01:00+09:00"], READY());
-  expect(out).toContain("실패: payKey=[비밀], doc_no=[식별자], status=500");
+  expect(out).toContain("실패: payKey=***, doc_no=****, status=500");
   expect(code).toBe(0);
   expect(names()).toEqual(["FilterLogEvents", "GetLogEvents", "GetLogEvents", "/key", "/chat"]);
   expect(calls[0].body).toMatchObject({ startTime: Date.parse("2026-01-02T04:56:00Z"), endTime: Date.parse("2026-01-02T07:06:00Z") });
 
   const sent = (calls.at(-1)!.body.messages as { content: string }[])[1].content;
   expect(out).toContain(sent.split("\n").slice(1, -1).join("\n"));
-  for (const part of [ANSWER.title, "요청이 실패했습니다. (근거 1번 줄)", "이유는 로그에 없습니다.", "anthropic/claude-haiku-5.5", "1,234", "56", "$0.00021"]) expect(out).toContain(part);
+  for (const part of [ANSWER.title, "요청이 실패했습니다. (근거 1번 줄)", "이유는 로그에 없습니다.", "요청을 만드는 코드가 문제로 보입니다.", "연결한 저장소가 없습니다", "anthropic/claude-haiku-5.5", "1,234", "56", "$0.00021"]) expect(out).toContain(part);
   expect(out).not.toMatch(/sample_pay|8812|test-key-value|secret-group|AKIA/);
+}, 20_000);
+
+test("저장소를 연결해 뒀으면 보내는 소스, 확인한 점, 수정 프롬프트도 보이고 소스의 비밀 값은 보이지 않는다", async () => {
+  const FILE = "src/main/java/com/sample/Client.java";
+  answer = { ...ANSWER, unknowns: undefined, confirmed: [{ text: "응답을 보지 않습니다.", refs: [{ file: FILE, line: 2 }] }], prompt: `${FILE}:2를 고쳐 주세요.` };
+  mkdirSync(join(home, ".batchman"));
+  writeFileSync(join(home, ".batchman", "repo.json"), JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", kind: "codecommit", region: "us-east-1", name: "sample-app" }));
+  try {
+    const { code, out } = await run([TASK], READY());
+    expect(code).toBe(0);
+    for (const part of ["저장소: CodeCommit · sample-app", "2> send();", `응답을 보지 않습니다. (${FILE}:2)`, `${FILE}:2를 고쳐 주세요.`, "배치를 실행하지 말고"]) expect(out).toContain(part);
+    expect(out).not.toMatch(/hunter2|로그로 확인하지 못한 점/);
+  } finally {
+    rmSync(join(home, ".batchman"), { recursive: true });
+  }
 }, 20_000);
 
 test("시각을 주지 않으면 지난 14일에서 찾는다", async () => {
@@ -116,7 +141,7 @@ test("시각을 주지 않으면 지난 14일에서 찾는다", async () => {
 test("키가 없으면 가린 로그까지만 보이고 AI에는 보내지 않는다", async () => {
   const { code, out } = await run([TASK], { ...READY(), OPENROUTER_API_KEY: "" });
   expect(code).toBe(1);
-  expect(out).toContain("payKey=[비밀]");
+  expect(out).toContain("payKey=***");
   expect(out).toContain("OPENROUTER_API_KEY");
   expect(names()).not.toContain("/chat");
 }, 20_000);

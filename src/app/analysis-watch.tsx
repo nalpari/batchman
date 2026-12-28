@@ -15,7 +15,7 @@ const RECHECK = [0.5, 1, 2, 5, 10].map((minutes) => minutes * 60 * SECOND);
 const PATIENCE = 3;
 
 type Progress = ReturnType<typeof analyzeProgress>;
-/** 진행은 화면의 분석 결과를 읽기 전에 확인한 것이다. `unfinished`는 화면에 보이는, 끝나지 않은 실행의 ID를 이은 것. */
+/** 진행은 화면의 분석 결과를 읽기 전에 확인한 것이다. `unfinished`는 화면에 보이는, 끝나지 않은 실행의 ID를 이은 것. 다시 받는 중이면 `ID@시작한 시각`이다. */
 type Props = Progress & { unfinished: string };
 
 /** 분석이 끝나거나 숨겼던 탭을 다시 보면 화면을 새로 받는다. */
@@ -27,7 +27,7 @@ export function AnalysisWatch({ running, done, at, unfinished }: Props) {
 
   useEffect(() => {
     const ids = unfinished.split(",").filter(Boolean);
-    // 처음 보는 실패가 생겼으면 처음부터 다시 확인한다.
+    // 처음 보는 실패나 새로 시작한 다시 받기가 있으면 처음부터 다시 확인한다.
     if (ids.some((id) => !known.current.includes(id))) tries.current = 0;
     known.current = [...new Set([...known.current, ...ids])];
     if (!running && !unfinished) return;

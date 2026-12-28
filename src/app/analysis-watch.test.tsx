@@ -9,7 +9,7 @@ type Progress = { running: boolean; done: number; at: number };
 const { hook, refresh, server } = vi.hoisted(() => ({
   hook: { refs: [] as { current: unknown }[], effects: [] as { deps: unknown[]; clean: void | (() => void) }[], ref: 0, effect: 0 },
   refresh: vi.fn(),
-  server: { progress: { running: false, done: 0, at: 0 }, state: "analyzing", onRead: () => {} },
+  server: { progress: { running: false, done: 0, at: 0 }, state: "analyzing", redo: { running: false, error: null, since: null } as object, onRead: () => {} },
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), notFound: vi.fn(), useRouter: () => router }));
 const router = { refresh };
@@ -31,7 +31,7 @@ vi.mock("@/lib/analyze", () => ({ analyzeProgress: () => ({ ...server.progress }
 vi.mock("@/lib/analyses", async (original) => ({
   ...(await original<typeof import("@/lib/analyses")>()),
   getFailures: async () => (server.onRead(), { items: [{ id: "t1", analysis: { state: server.state } }], more: false, unread: false }),
-  getFailure: async () => (server.onRead(), { analysis: { state: server.state } }),
+  getFailure: async () => (server.onRead(), { analysis: { state: server.state }, redo: server.redo }),
 }));
 vi.mock("@/lib/runs", () => ({ ENV: "qa", getRecentRuns: async () => ({ rows: [], summary: {}, lastCollectedAt: null, now: new Date(1) }) }));
 
@@ -47,7 +47,7 @@ let look: () => void;
 beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(hook, { refs: [], effects: [] });
-  Object.assign(server, { progress: { running: false, done: 0, at: 0 }, state: "analyzing", onRead: () => {} });
+  Object.assign(server, { progress: { running: false, done: 0, at: 0 }, state: "analyzing", redo: { running: false, error: null, since: null }, onRead: () => {} });
   refresh.mockReset();
   asked = 0;
   answer = () => ({ running: false, done: 0, at: 0 });
@@ -85,6 +85,11 @@ test.each(pages)("%s: 결과를 읽기 전의 진행을 넘겨, 읽는 사이에
 test.each(pages)("%s: 모두 끝났으면 다시 확인하지 않는다", async (_, page) => {
   server.state = "done";
   expect(find(await page())?.props).toMatchObject({ unfinished: "" });
+});
+
+test("상세: 다시 받는 중이면 실행과 시작한 시각을 함께 넘긴다", async () => {
+  Object.assign(server, { state: "done", redo: { running: true, error: null, since: "2026-01-02T08:55:00Z" } });
+  expect(find(await pages[1][1]())?.props).toMatchObject({ unfinished: "t1@2026-01-02T08:55:00Z" });
 });
 
 test("읽는 사이에 마지막 분석이 끝났으면 화면을 새로 받는다", async () => {
@@ -137,6 +142,21 @@ test("다 쓴 뒤에도 새로운 실패가 보이면 처음부터 다시 확인
   show({ at: 3 }, shown);
   await vi.advanceTimersByTimeAsync(60 * MINUTE);
   expect(refresh).toHaveBeenCalledTimes(10);
+});
+
+test("같은 실행이라도 새로 다시 받기 시작했으면 처음부터 다시 확인하고, 한 번에 다섯 번을 넘지 않는다", async () => {
+  let shown = ["t1"];
+  refresh.mockImplementation(() => show({ at: Date.now() }, shown));
+  show({}, shown);
+  await vi.advanceTimersByTimeAsync(60 * MINUTE);
+  expect(refresh).toHaveBeenCalledTimes(5);
+  for (const [i, since] of ["2026-01-02T08:55:00Z", "2026-01-02T09:55:00Z"].entries()) {
+    show({ at: i + 1 }, []);
+    shown = [`t1@${since}`];
+    show({ at: i + 2 }, shown);
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(refresh).toHaveBeenCalledTimes(5 * (i + 2));
+  }
 });
 
 test("한 번 답을 못 받아도 이어서 묻고, 계속 못 받으면 멈춘다", async () => {

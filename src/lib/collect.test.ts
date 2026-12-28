@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { writeChoice } from "./aws-choice";
 import { disconnect } from "./aws-login";
 import * as analyze from "./analyze";
-import { type CollectResult, collectingJob, collectProgress, missingSetup, startCollect } from "./collect";
+import { type CollectResult, collectingJob, collectProgress, missingSetup, startCollect, startRedo } from "./collect";
 
 // AWS와 Supabase의 답만 흉내 내고, 수집기와 두 라이브러리는 실제로 돌린다.
 const ACCOUNT = "123456789012";
@@ -300,4 +300,31 @@ test.each([
   dbAnswers["POST rpc/finish_collection"] = answer;
   expect(await run()).toEqual({ error: "unfinished" });
   expect(logged).not.toContain(ACCOUNT);
+});
+
+test("분석을 다시 받기 전에 설정, AWS 연결, 로그인을 확인하고 사용자의 토큰으로 맡는다", async () => {
+  const redo = vi.spyOn(analyze, "redoAnalyze").mockImplementation(async (_, __, prepare) => {
+    const ready = await prepare();
+    if ("error" in ready) return ready;
+    await ready.db.rpc("redo_analysis", {});
+    return { ok: true };
+  });
+  expect(await startRedo("t1")).toEqual({ ok: true });
+  expect(redo.mock.calls[0].slice(0, 2)).toEqual([{ sso: "sample-a" }, "t1"]);
+  expect(dbCalls).toEqual([expect.objectContaining({ key: "POST rpc/redo_analysis", token: "Bearer user-token" })]);
+  // 곧 만료될 토큰은 응답하기 전에 갱신한다.
+  fake.getSession = sessionFor(60);
+  await startRedo("t1");
+  expect(dbCalls[1].token).toBe("Bearer new-token");
+  fake.state = "disconnected";
+  expect(await startRedo("t1")).toEqual({ error: "aws" });
+  fake.state = "failed";
+  expect(await startRedo("t1")).toEqual({ error: "unreachable" });
+  redo.mockClear();
+  for (const id of [undefined, 3, "", "a b", "../x", "a".repeat(65)]) expect(await startRedo(id)).toEqual({ error: "failed" });
+  writeChoice({ id: A.id, method: "none" });
+  expect(await startRedo("t1")).toEqual({ error: "aws" });
+  vi.stubEnv("AWS_REGION", "");
+  expect(await startRedo("t1")).toEqual({ error: "setup" });
+  expect(redo).not.toHaveBeenCalled();
 });

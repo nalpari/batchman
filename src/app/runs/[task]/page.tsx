@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
 import { getFailure, isUnfinished } from "@/lib/analyses";
 import { analyzeBlock, analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
@@ -9,6 +10,7 @@ import { ENV } from "@/lib/runs";
 import { AnalysisWatch } from "../../analysis-watch";
 import { Brand } from "../../brand";
 import { Cause } from "./cause";
+import { Redo } from "./redo";
 
 export const metadata: Metadata = { title: "실패 상세" };
 
@@ -21,6 +23,10 @@ export default async function RunPage({ params }: PageProps<"/runs/[task]">) {
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
   const failure = /^[\w-]{1,64}$/.test(task) ? await getFailure(ENV, task) : null;
   if (!failure) notFound();
+  const blocked = analyzeBlock();
+  const local = await isLocalRequest();
+  // 같은 실행이라도 다시 받기 시작할 때마다 새로 기다린다.
+  const unfinished = failure === "error" ? "" : failure.redo.running ? `${task}@${failure.redo.since}` : isUnfinished(failure.analysis) ? task : "";
 
   return (
     <div className="wrap">
@@ -40,12 +46,21 @@ export default async function RunPage({ params }: PageProps<"/runs/[task]">) {
         {failure === "error" ? (
           <p className="py-10">실행 기록을 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요.</p>
         ) : (
-          <Cause failure={failure} blocked={analyzeBlock()} />
+          <Cause
+            failure={failure}
+            blocked={blocked}
+            redo={
+              local && (
+                // AWS의 답은 늦을 수 있어 결과가 기다리지 않게 한다.
+                <Suspense>
+                  <Redo task={task} failure={failure} blocked={blocked} />
+                </Suspense>
+              )
+            }
+          />
         )}
       </main>
-      {(await isLocalRequest()) && (
-        <AnalysisWatch {...progress} unfinished={failure !== "error" && isUnfinished(failure.analysis) ? task : ""} />
-      )}
+      {local && <AnalysisWatch {...progress} unfinished={unfinished} />}
     </div>
   );
 }

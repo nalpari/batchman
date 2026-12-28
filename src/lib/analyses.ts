@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
-import type { Evidence, Point } from "./openrouter";
+import type { Confirmed, Evidence, Point } from "./openrouter";
+import { REPO_KINDS, type RepoKind } from "./repo-client";
 import type { Failure } from "./run-lanes";
 
 const DAY = 24 * 60 * 60_000;
@@ -25,6 +26,9 @@ type Row = {
   started_at: string;
   error: string | null;
   title: string | null;
+  /** 버튼으로 다시 받는 중이면 시작한 시각, 이전 결과를 두고 실패했으면 그 이유. 목록에서는 읽지 않는다. */
+  redo_started_at?: string | null;
+  redo_error?: string | null;
 };
 
 export type Analysis =
@@ -39,10 +43,17 @@ export type Analysis =
   /** 24시간이 지나도록 분석하지 못했다. */
   | { state: "old" };
 
+/** 이전 결과를 둔 채 다시 받는 중인지와, 다시 받지 못한 이유. `since`는 하는 중이면 시작한 시각이다. */
+export function redoOf(row: Row | undefined, now: Date) {
+  const running = !!row?.redo_started_at && now.getTime() - Date.parse(row.redo_started_at) <= EXPIRES;
+  // 앱이 도중에 꺼지면 시작한 시각만 남는다.
+  return { running, error: running ? null : (row?.redo_error ?? (row?.redo_started_at ? "failed" : null)), since: running ? row!.redo_started_at! : null };
+}
+
 export function analysisOf(run: Pick<Run, "started_at" | "stopped_at">, row: Row | undefined, now: Date): Analysis {
   if (row?.status === "DONE") return { state: "done", title: row.title ?? "" };
   const expired = row?.status === "ANALYZING" && now.getTime() - Date.parse(row.started_at) > EXPIRES;
-  if (row?.status === "ANALYZING" && !expired) return { state: "analyzing" };
+  if ((row?.status === "ANALYZING" && !expired) || redoOf(row, now).running) return { state: "analyzing" };
   if (!run.started_at) return { state: "nolog" };
   const old = now.getTime() - Date.parse(run.stopped_at) > DAY;
   if (row && (row.attempts >= MAX_ATTEMPTS || row.status === "FAILED")) {
@@ -118,17 +129,32 @@ export async function getFailure(env: string, id: string) {
   if (!run.data) return null;
   if (analysis.error) logError("원인 분석", analysis.error);
 
-  const { points, unknowns, evidence, model, finished_at } = analysis.data ?? {};
+  const { points, unknowns, confirmed, evidence, model, finished_at, prompt, source_kind, source_repo, source_ref, source_built } = analysis.data ?? {};
+  const isRef = (ref: unknown) => typeof (ref as { file?: unknown } | null)?.file === "string" && typeof (ref as { line?: unknown }).line === "number";
   return {
     name: nameOf(run.data),
     stoppedAt: new Date(run.data.stopped_at),
     /** AWS가 준 종료 정보. */
     ended: { exit_code: run.data.exit_code, stop_code: run.data.stop_code, stop_reason: run.data.stop_reason } satisfies Failure,
     analysis: analysisOf(run.data, analysis.data ?? undefined, now),
+    redo: redoOf(analysis.data ?? undefined, now),
+    /** 컨테이너가 시작해 분석할 로그가 있는지. */
+    hasLog: run.data.started_at !== null,
     unread: analysis.error !== null,
     // 테이블은 아무 JSON이나 담을 수 있어, 화면이 깨지지 않게 모양이 맞는 것만 쓴다.
     points: list<Point>(points, ({ text, lines }) => typeof text === "string" && Array.isArray(lines)),
     unknowns: list<string>(unknowns, (text) => typeof text === "string"),
+    /** 소스로 확인한 점. 소스를 보지 않았으면 null. */
+    confirmed: Array.isArray(confirmed)
+      ? list<Confirmed>(confirmed, ({ text, refs }) => typeof text === "string" && Array.isArray(refs) && refs.every(isRef))
+      : null,
+    /** 이 기능이 생기기 전에 분석했으면 null. */
+    prompt: typeof prompt === "string" ? prompt : null,
+    /** 참조한 저장소. `ref`가 없으면 연결은 돼 있었지만 로그의 코드를 찾지 못한 것이다. */
+    source:
+      typeof source_repo === "string" && Object.hasOwn(REPO_KINDS, String(source_kind))
+        ? { kind: source_kind as RepoKind, repo: source_repo, ref: typeof source_ref === "string" ? source_ref : null, built: source_built === true }
+        : null,
     evidence: list<Evidence>(evidence, ({ n, text }) => typeof n === "number" && typeof text === "string"),
     model: typeof model === "string" ? model : null,
     analyzedAt: finished_at ? new Date(finished_at) : null,
