@@ -10,6 +10,7 @@ import { Brand } from "./brand";
 import { Failures } from "./failures";
 import { Lead } from "./lead";
 import { Night } from "./night";
+import { RepoConnection } from "./repo-status";
 
 // 허용 여부를 확인할 때까지 보여 줄 화면이 없어, 바로 뜨는지 검사하는 대상에서 뺀다.
 export const instant = false;
@@ -27,6 +28,7 @@ export default async function Home() {
       <header className="top">
         <Brand href="/" />
         <span className="dim ml-auto">{ENV.toUpperCase()} 환경</span>
+        <RepoConnection />
         {/* `next dev`는 넘긴 값을 통째로 브라우저에 보내므로 시각만 넘긴다. */}
         <AwsConnection collected={recent && { at: recent.lastCollectedAt, now: recent.now }} />
       </header>
