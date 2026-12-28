@@ -6,6 +6,7 @@
 /* 안내 글은 docs/design/motion/motion.css의 계정 메뉴 모양을 따른다. */
 .help { position: relative; }
 .help summary { list-style: none; cursor: pointer; }
+.help summary[aria-disabled="true"] { cursor: default; }
 .help summary::-webkit-details-marker { display: none; }
 .help u { color: var(--dim); text-underline-offset: 3px; }
 .help > div { position: absolute; z-index: 2; right: 0; top: 34px; width: min(320px, calc(100vw - 40px)); padding: 16px 18px; border: 1px solid var(--ink); border-radius: 6px; background: var(--bg); font-size: 14px; }
@@ -35,8 +36,8 @@
   .collect { position: relative; order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 4px 12px; }
   .collect .help { position: static; }
   /* 줄이 바뀌면 안내가 화면 밖으로 나갈 수 있어 본문의 왼쪽 여백에 맞춰 펼친다. */
-  .repo { position: static; }
-  .repo > div { top: auto; right: auto; left: 48px; margin-top: 8px; }
+  .sheet { position: static; }
+  .sheet > div { top: auto; right: auto; left: 48px; margin-top: 8px; }
 }
 
 /* 좁은 화면에서는 프로필 이름과 "로그인"을 둘째 줄로 내려 머리글이 넘치지 않게 한다. */
@@ -47,5 +48,5 @@
   /* 연결됐을 때는 셋째 줄이 되므로 숨긴다. 이름을 눌러 연다. */
   .profile + u { display: none; }
   .help > div { top: 46px; }
-  .repo > div { top: auto; left: 20px; }
+  .sheet > div { top: auto; left: 20px; }
 }

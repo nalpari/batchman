@@ -6,6 +6,7 @@ import type { RepoResult } from "@/lib/repo";
 import { REPO_KINDS, type RepoKind } from "@/lib/repo-client";
 import { ask } from "./aws-login";
 import styles from "./aws-status.module.css";
+import { Busy } from "./busy";
 
 const ERROR = {
   address: "저장소 주소가 아닙니다. 아래 예시처럼 적으세요.",
@@ -35,10 +36,12 @@ export function RepoForm({ repo }: { repo: Connected }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<RepoKind>(repo?.kind ?? "codecommit");
   const [error, setError] = useState<keyof typeof ERROR>();
+  const [leaving, setLeaving] = useState(false);
   const [sending, setSending] = useState(false);
   const busy = sending || refreshing;
 
-  async function send(body: object) {
+  async function send(body: { action: "repo" | "repo-off" } & Record<string, unknown>) {
+    setLeaving(body.action === "repo-off");
     setSending(true);
     setError(undefined);
     const result = await ask<RepoResult>({ ...body, id: repo?.id });
@@ -60,14 +63,21 @@ export function RepoForm({ repo }: { repo: Connected }) {
   }
 
   return (
-    <details className={`${styles.help} ${styles.repo}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className={styles.repoLine}>
-        {repo && (
-          <span className={styles.repoName} title={repo.name}>
-            참조 중: {REPO_KINDS[repo.kind]} · {repo.name}
-          </span>
+    <details className={`${styles.help} ${styles.sheet}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      {/* 하는 중에는 접거나 펴지 못하게 한다. 키보드로 눌러도 click이 온다. */}
+      <summary className={styles.repoLine} aria-disabled={busy} aria-busy={busy} onClick={(event) => busy && event.preventDefault()}>
+        {busy ? (
+          <Busy>{leaving ? "저장소 연결 끊는 중" : "저장소 연결 중"}</Busy>
+        ) : (
+          <>
+            {repo && (
+              <span className={styles.repoName} title={repo.name}>
+                참조 중: {REPO_KINDS[repo.kind]} · {repo.name}
+              </span>
+            )}
+            <u>{repo ? "다른 저장소 사용" : "저장소 연결"}</u>
+          </>
         )}
-        <u>{repo ? "다른 저장소 사용" : "저장소 연결"}</u>
       </summary>
       <div aria-live="off">
         <div className={styles.kinds} role="group" aria-label="저장소 종류">
@@ -98,7 +108,7 @@ export function RepoForm({ repo }: { repo: Connected }) {
           <p>실패를 분석할 때 오류가 난 줄의 앞뒤만 비밀 값을 가려 AI에 보냅니다. 이 PC에만 적용됩니다.</p>
           <div className={styles.actions}>
             <button className="btn" type="submit" disabled={busy}>
-              {busy ? "확인 중..." : "연결"}
+              {busy ? <Busy>확인 중</Busy> : "연결"}
             </button>
             {repo && (
               <button className="btn line" type="button" disabled={busy} onClick={() => send({ action: "repo-off" })}>

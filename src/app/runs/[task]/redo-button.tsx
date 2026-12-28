@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import type { RedoResult } from "@/lib/analyze";
 import { ask } from "../../aws-login";
+import { Busy } from "../../busy";
 import styles from "./cause.module.css";
 
 // 서버가 준 이름으로 찾으므로 객체 대신 Map을 쓴다.
@@ -51,7 +52,7 @@ export function RedoButton({ task, done, running }: { task: string; done: boolea
   return (
     <div className={styles.redo}>
       <button className="btn line" type="button" disabled={busy} onClick={redo}>
-        {busy ? "다시 받는 중..." : done ? "AI 결과 다시 받기" : "AI로 분석하기"}
+        {busy ? <Busy>다시 받는 중</Busy> : done ? "AI 결과 다시 받기" : "AI로 분석하기"}
       </button>
       <p>로그를 다시 읽고 AI에 물어 비용이 듭니다. 배치는 실행하지 않습니다.</p>
       {error && !running && (

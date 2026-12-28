@@ -15,7 +15,7 @@ vi.mock("react", async (original) => ({
   useTransition: () => [false, (run: () => void) => run()],
 }));
 
-type Any = ReactElement<{ children?: ReactNode; type?: string; onClick?: () => unknown; onSubmit?: (event: object) => void }>;
+type Any = ReactElement<{ children?: ReactNode; type?: string; onClick?: (event?: object) => unknown; "aria-disabled"?: boolean; onSubmit?: (event: object) => void }>;
 const elements = (node: ReactNode): Any[] =>
   Children.toArray(node).flatMap((child) => (isValidElement(child) ? [child as Any, ...elements((child as Any).props.children)] : []));
 const text = (node: ReactNode): string =>
@@ -74,4 +74,26 @@ test("거절되면 이유를 보이고 그대로 두며, 끊을 때는 화면에
   await press(REPO, "연결 끊기");
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(bodies().at(-1)).toEqual({ action: "repo-off", id: "x" });
+});
+
+test.each([
+  ["연결", null, "저장소 연결 중"],
+  ["다른 저장소로 바꾸기", REPO, "저장소 연결 중"],
+  ["끊기", REPO, "저장소 연결 끊는 중"],
+] as const)("%s: 답이 올 때까지 머리글에 하는 중이라고 보이고 접거나 펼 수 없다", async (name, repo, label) => {
+  const summary = () => elements(draw(repo)).find(({ type }) => type === "summary")!;
+  const click = () => {
+    const preventDefault = vi.fn();
+    summary().props.onClick!({ preventDefault });
+    return preventDefault.mock.calls.length > 0;
+  };
+  const before = text(summary());
+  expect([click(), summary().props["aria-disabled"]]).toEqual([false, false]);
+  let answer: (response: Response) => void = () => {};
+  sent.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const done = name === "끊기" ? press(repo, "연결 끊기") : submit(repo, "sample-app");
+  expect([text(summary()), click(), summary().props["aria-disabled"]]).toEqual([label, true, true]);
+  answer(Response.json({ error: "denied" }));
+  await done;
+  expect([text(summary()), click()]).toEqual([before, false]);
 });

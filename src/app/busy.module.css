@@ -1,0 +1,7 @@
+/* 점 세 개의 자리를 그대로 두고 하나씩 드러낸다. 움직임을 줄이면 globals.css가 멈춰 세 개가 다 보인다. */
+.dots { animation: dots 1.35s infinite; }
+@keyframes dots {
+  0%, 33.2% { clip-path: inset(0 66.67% 0 0); }
+  33.3%, 66.5% { clip-path: inset(0 33.33% 0 0); }
+  66.6%, 100% { clip-path: inset(0); }
+}

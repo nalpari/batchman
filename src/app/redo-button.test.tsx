@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Busy } from "./busy";
 import { RedoButton } from "./runs/[task]/redo-button";
 
 // `repo-form.test.tsx`처럼 상태를 배열에 두고 컴포넌트를 함수로 부른다.
@@ -41,7 +42,7 @@ test("누르면 그 실행만 다시 받고 화면을 새로 받는다", async (
   expect(text(button(draw()))).toBe("AI 결과 다시 받기");
   expect(text(button(draw({ done: false })))).toBe("AI로 분석하기");
   const pressed = button(draw()).props.onClick!();
-  expect([button(draw()).props.disabled, text(button(draw()))]).toEqual([true, "다시 받는 중..."]);
+  expect([button(draw()).props.disabled, text(button(draw()))]).toEqual([true, "다시 받는 중"]);
   await pressed;
   expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "redo", task: "t1" });
   expect(refresh).toHaveBeenCalledTimes(1);
@@ -56,7 +57,9 @@ test("화면이 바뀌기 전에 두 번 눌러도 한 번만 묻는다", async 
 });
 
 test("이미 하는 중이면 누를 수 없다", () => {
-  expect([button(draw({ running: true })).props.disabled, text(button(draw({ running: true })))]).toEqual([true, "다시 받는 중..."]);
+  expect(elements(draw({ running: true })).some(({ type }) => type === Busy)).toBe(true);
+  expect(elements(draw()).some(({ type }) => type === Busy)).toBe(false);
+  expect([button(draw({ running: true })).props.disabled, text(button(draw({ running: true })))]).toEqual([true, "다시 받는 중"]);
 });
 
 test.each([
