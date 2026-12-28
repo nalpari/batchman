@@ -126,7 +126,13 @@ test("저장소를 연결해 뒀으면 보내는 소스, 확인한 점, 수정 �
     const { code, out } = await run([TASK], READY());
     expect(code).toBe(0);
     for (const part of ["저장소: CodeCommit · sample-app", "2> send();", `응답을 보지 않습니다. (${FILE}:2)`, `${FILE}:2를 고쳐 주세요.`, "배치를 실행하지 말고"]) expect(out).toContain(part);
-    expect(out).not.toMatch(/hunter2|로그로 확인하지 못한 점/);
+    expect(out).not.toMatch(/hunter2|로그로 확인하지 못한 점|버린 확인한 점/);
+    answer = { ...answer, confirmed: [{ text: "password=demo_pass 를 씁니다.", refs: [{ file: FILE, line: 9 }] }] };
+    const removed = (await run([TASK], READY())).out;
+    expect(removed).toContain("근거 파일이나 줄이 보낸 소스에 없음: 1건 (모델이 준 것 1건)");
+    expect(removed).toContain(`- password=*** 를 씁니다. → ${FILE}:9 (보낸 범위 밖의 줄)`);
+    answer = { ...answer, confirmed: [] };
+    expect((await run([TASK], READY())).out).toContain("모델이 확인한 점을 주지 않음");
   } finally {
     rmSync(join(home, ".batchman"), { recursive: true });
   }
@@ -146,13 +152,22 @@ test("키가 없으면 가린 로그까지만 보이고 AI에는 보내지 않�
   expect(names()).not.toContain("/chat");
 }, 20_000);
 
-test("답이 보류되면 이유만 보인다", async () => {
-  answer = { ...ANSWER, title: "한 번 더 실행하세요." };
+test("답이 보류되면 이유와 걸린 문장, 규칙을 보이고 비밀 값은 가린다", async () => {
+  answer = { ...ANSWER, title: "password=demo_pass 로 한 번 더 실행하세요." };
   const { code, out } = await run([TASK], READY());
   expect(code).toBe(1);
   expect(out).toContain("다시 실행하라는 말이 있어 보류");
-  expect(out).not.toContain("한 번 더 실행하세요.");
+  expect(out).toMatch(/제목: password=\*\*\* 로 한 번 더 실행하세요\. \(규칙: .+\)/);
+  expect(out).not.toContain("demo_pass");
   expect(out).toContain("1,234");
+}, 20_000);
+
+test("문장을 뺐으면 나머지를 보이고 뺀 문장과 규칙도 보인다", async () => {
+  answer = { ...ANSWER, unknowns: ["이유는 로그에 없습니다. 배치를 재실행하세요."] };
+  const { code, out } = await run([TASK], READY());
+  expect(code).toBe(0);
+  expect(out).toMatch(/확인하지 못한 점: 배치를 재실행하세요\. \(규칙: .+\)/);
+  expect(out).toContain("- 이유는 로그에 없습니다.\n");
 }, 20_000);
 
 test("AWS가 거절하면 오류 원문 없이 이유를 알린다", async () => {

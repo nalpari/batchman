@@ -24,6 +24,8 @@ test("보낸 로그에 있는 줄만 근거로 남기고, 최초 원인을 표�
     points: [{ text: "둘", lines: [7, 9] }],
     unknowns: good.unknowns,
     confirmed: null,
+    dropped: [],
+    unverified: null,
     prompt: expect.stringContaining(good.prompt),
     evidence: [{ ...line(7), cause: true }, line(9)],
   });
@@ -107,8 +109,82 @@ test("수정 프롬프트에 저장소, 커밋, 줄, 로그 근거와 지킬 것
   expect(readAnswer(JSON.stringify(checked), lines, { ...source, built: false })!.prompt).toContain("줄 번호가 다를 수 있음");
 });
 
-test("확인한 점에 다시 실행하라는 말이 있으면 답 전체를 보류한다", () => {
-  expect(() => readWith({ confirmed: [{ text: "재실행하면 됩니다.", refs: [{ file: FILE, line: 41 }] }] })).toThrow("withheld");
+test("다시 실행하라는 문장만 빼고, 무엇을 왜 뺐는지 알린다", () => {
+  const refs = [{ file: FILE, line: 41 }];
+  const answer = readWith({
+    points: [{ text: "응답이 비었습니다. 배치를 재실행하세요. 값을 확인하지 않습니다.", lines: [7] }, { text: "재실행을 권합니다.", lines: [9] }],
+    confirmed: [{ text: "재실행하면 됩니다.", refs }, { text: "다음 실행이 다시 처리합니다.", refs }],
+  })!;
+  expect(answer.points).toEqual([{ text: "응답이 비었습니다. 값을 확인하지 않습니다.", lines: [7], dropped: 3 }]);
+  expect(answer.confirmed).toEqual([{ text: "다음 실행이 다시 처리합니다.", refs }]);
+  // 뺀 문장의 근거는 남기지 않는다.
+  expect(answer.evidence.map(({ n }) => n)).toEqual([7]);
+  expect(answer.dropped).toEqual([
+    { where: "설명", text: "배치를 재실행하세요.", rule: expect.any(String) },
+    { where: "설명", text: "재실행을 권합니다.", rule: expect.any(String) },
+    { where: "확인한 점", text: "재실행하면 됩니다.", rule: expect.any(String) },
+  ]);
+  expect(readWith({})!.points[0]).not.toHaveProperty("dropped");
+});
+
+test("확인한 점을 왜 버렸는지 알린다", () => {
+  const ref = (file: string, line: number) => ({ file, line });
+  expect(readWith({ confirmed: [] })?.unverified).toEqual({ given: 0, items: [] });
+  const answer = readWith({
+    confirmed: [
+      { text: "맞음", refs: [ref(FILE, 41), ref(FILE, 99)] },
+      { text: "password=demo_pass 를 씁니다.", refs: [ref(FILE, 99), ref("Other.java", 41)] },
+      { text: "근거 없음", refs: [] },
+    ],
+  })!;
+  expect(answer.confirmed).toHaveLength(1);
+  expect(answer.unverified).toEqual({
+    given: 3,
+    items: [
+      { text: "password=*** 를 씁니다.", refs: [`${FILE}:99 (보낸 범위 밖의 줄)`, "Other.java:41 (보내지 않은 파일)"] },
+      { text: "근거 없음", refs: [] },
+    ],
+  });
+});
+
+test("프롬프트에서 걸린 문장만 빼고 나머지와 앱이 붙이는 글은 남긴다", () => {
+  const described = "접수 번호를 붙였으므로 다음 실행이 같은 번호로 재호출하면 창고 서비스가 처음 결과를 돌려줍니다.";
+  const danger = `먼저 데이터를 삭제하고, ${FILE}:41에서 확인하도록 고쳐 주세요.`;
+  const [first, last] = ["응답이 비었습니다.", `- ${FILE}:41에서 빈 응답을 확인하도록 고쳐 주세요.`];
+  const answer = readWith({ prompt: `${first} ${described} ${danger}\n\n${last}\n- 테스트를 추가해 주세요.` })!;
+  expect(answer.prompt).toMatch(/^응답이 비었습니다\.\n\n- app\S+:41에서 빈 응답을 확인하도록 고쳐 주세요\.\n- 테스트를 추가해 주세요\.\n\n저장소: /);
+  expect(answer.prompt).toContain("배치를 실행하지 말고");
+  expect(answer.dropped.map(({ where, text }) => [where, text])).toEqual([["수정 프롬프트", described], ["수정 프롬프트", danger]]);
+  expect(answer.points[0].dropped).toBe(2);
+});
+
+test("프롬프트에 쓸 문장이 남지 않거나 문장을 나눠 숨겼으면 프롬프트를 보류한다", () => {
+  for (const prompt of ["배치를 실행하세요. 데이터를 삭제하세요.", "1. 배치를 실행하세요.", "응답이 비었습니다. 데이터를\n삭제하세요"]) {
+    const answer = readWith({ prompt })!;
+    expect(answer.prompt).toBe(PROMPT_WITHHELD);
+    expect(answer.dropped.length).toBeGreaterThan(0);
+    // 보류했다는 안내가 따로 있어 뺀 수에는 넣지 않는다.
+    expect(answer.points[0]).not.toHaveProperty("dropped");
+  }
+});
+
+test("꾸밈 기호나 줄바꿈으로 숨긴 문장도 뺀다", () => {
+  const answer = read({ unknowns: ["이유는 모릅니다. 재<b>실</b>\n행하세요.", "남는 점입니다."] });
+  expect(answer?.unknowns).toEqual(["이유는 모릅니다.", "남는 점입니다."]);
+});
+
+test("보류한 답에도 어느 문장 때문인지 담고, 비밀 값은 가린다", () => {
+  const caught = (change: object) => {
+    try {
+      read(change);
+    } catch (error) {
+      return error as { reason: string; message: string; dropped: object[] };
+    }
+  };
+  const text = "password=demo_pass 로 재실행하세요.";
+  expect(caught({ title: text })).toMatchObject({ reason: "withheld", message: "withheld", dropped: [{ where: "제목", text: "password=*** 로 재실행하세요." }] });
+  expect(caught({ points: [{ text, lines: [7] }] })).toMatchObject({ reason: "withheld", dropped: [{ where: "설명" }] });
+  expect(read({ prompt: "배치를 실행하세요." })?.dropped).toEqual([{ where: "수정 프롬프트", text: "배치를 실행하세요.", rule: expect.any(String) }]);
 });
 
 test.each([
@@ -217,16 +293,12 @@ const RECOMMENDED = [
   "Try once more.",
   "Please run the job.",
 ];
-test.each(RECOMMENDED)("다시 실행하라는 말이 어디에든 있으면 답 전체를 보류한다: %s", (text) => {
-  for (const change of [
-    { title: text },
-    { points: [...good.points, { text: `DB가 멈췄습니다. ${text}`, lines: [7] }] },
-    // 근거가 없어 버릴 문장이어도 믿을 수 없는 답이다.
-    { points: [...good.points, { text, lines: [1000] }] },
-    { unknowns: [text] },
-  ]) {
-    expect(() => read(change)).toThrow("withheld");
-  }
+test.each(RECOMMENDED)("다시 실행하라는 말은 화면에 남기지 않는다: %s", (text) => {
+  expect(() => read({ title: text })).toThrow("withheld");
+  expect(() => read({ points: [{ text, lines: [7] }] })).toThrow("withheld");
+  const answer = read({ points: [...good.points, { text: `DB가 멈췄습니다. ${text}`, lines: [7] }], unknowns: [text] });
+  expect(answer).toMatchObject({ points: [good.points[0], { text: "DB가 멈췄습니다." }], unknowns: [] });
+  expect(answer?.dropped.length).toBeGreaterThanOrEqual(2);
 });
 
 test.each([

@@ -106,13 +106,21 @@ async function main() {
     const cost = used.some((one) => typeof one?.cost === "number") ? `$${Number(sum("cost").toFixed(6))}` : "응답에 없음";
     return `답을 받은 횟수: ${used.length}\n토큰: 입력 ${count(sum("prompt_tokens"))}, 출력 ${count(sum("completion_tokens"))}\n비용: ${cost}`;
   };
+  // 답은 이미 비밀 값을 가린 것이다.
+  const printDropped = (dropped) => dropped.length && print("다시 실행하라는 말이나 위험한 지시로 보고 뺀 문장", dropped.map(({ where, text, rule }) => `- ${where}: ${text} (규칙: ${rule})`).join("\n"));
   try {
-    const { model, title, points, unknowns, confirmed, prompt } = await diagnose(key, { ...log, source: found, connected: reader?.connected }, signal, deadline, (one) => used.push(one));
+    const { model, title, points, unknowns, confirmed, prompt, dropped, unverified } = await diagnose(key, { ...log, source: found, connected: reader?.connected }, signal, deadline, (one) => used.push(one));
     const list = (items) => items.map((item) => `- ${item}`).join("\n") || "- 없음";
     print("AI의 답 (확인을 통과한 것)", `원인: ${title}\n${list(points.map(({ text, lines }) => `${text} (근거 ${lines.join(", ")}번 줄)`))}`);
     if (confirmed) print("확인한 점", list(confirmed.map(({ text, refs }) => `${text} (${refs.map(({ file, line }) => `${file}:${line}`).join(", ")})`)));
     else print("로그로 확인하지 못한 점", list(unknowns));
+    if (unverified?.given === 0) console.log("모델이 확인한 점을 주지 않음");
+    if (unverified?.items.length) {
+      const why = unverified.items.map(({ text, refs }) => `- ${text} → ${refs.join(", ") || "근거를 적지 않음"}`).join("\n");
+      print("버린 확인한 점", `근거 파일이나 줄이 보낸 소스에 없음: ${unverified.items.length}건 (모델이 준 것 ${unverified.given}건)\n${why}`);
+    }
     print("수정 프롬프트", prompt);
+    printDropped(dropped);
     print("모델과 사용량", `모델: ${model}\n${usage()}`);
   } catch (error) {
     const WHY = {
@@ -123,6 +131,7 @@ async function main() {
       credit: "쓸 수 있는 잔액이 없습니다.",
     };
     const reason = error instanceof DiagnoseError ? error.reason : "failed";
+    if (error instanceof DiagnoseError) printDropped(error.dropped);
     print("모델과 사용량", usage());
     stop(`분석하지 못했습니다 (${reason}). ${WHY[reason] ?? "AI가 제때 답하지 않았거나 오류를 돌려줬습니다."}`);
   }

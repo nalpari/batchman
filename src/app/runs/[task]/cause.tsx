@@ -84,6 +84,7 @@ export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: B
     : unread
       ? ["분석 결과를 불러오지 못했습니다", "supabase/migrations/20261228013000_analyses.sql을 실행했는지 확인하고 새로고침하세요."]
       : describe(analysis, blocked);
+  const dropped = points[0]?.dropped;
   const numbers = new Map(evidence.map(({ n }, i) => [n, i + 1]));
 
   return (
@@ -100,6 +101,7 @@ export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: B
         </div>
         {/* 권유를 걸러도 놓칠 수 있어 언제나 보인다. */}
         {done && <p className={styles.notice}>AI가 쓴 설명입니다. 다시 실행할지는 직접 확인하고 판단하세요.</p>}
+        {done && typeof dropped === "number" && <p className={styles.redo}>다시 실행하라거나 위험한 지시로 보이는 문장 {dropped}개를 뺐습니다.</p>}
         {done && failure.redo.error && (
           <p className={styles.stale}>새 결과를 받지 못해 이전 결과를 보입니다. {ERROR.get(failure.redo.error) ?? "분석하는 중에 문제가 생겼습니다."}</p>
         )}

@@ -512,3 +512,13 @@ test("다시 받는 중에 AWS 연결이 바뀌면 멈춘다", async () => {
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect([finished[0].p_error, sent.length]).toEqual(["cancelled", 0]);
 });
+
+test("다시 실행하라는 문장만 빼고 저장하며, 뺀 문장은 저장하지도 찍지도 않는다", async () => {
+  reply = () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify({ title: "원인", points: [{ text: "설명입니다. 배치를 재실행하세요.", lines: [1] }], cause_line: 1, unknowns: [], prompt: "고쳐 주세요." }) } }],
+    });
+  await run();
+  expect(finished[0]).toMatchObject({ p_error: null, p_points: [{ text: "설명입니다.", lines: [1], dropped: 1 }] });
+  expect(JSON.stringify(finished) + logged).not.toContain("재실행");
+});

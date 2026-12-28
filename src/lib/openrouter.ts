@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { REPO_KINDS } from "./repo-client";
-import { recommendsRerun, unsafePrompt } from "./rerun";
+import { rerunRule, unsafeRule } from "./rerun";
 import { MAX_SOURCE_CHARS, maskSecrets, type Source, sourceText } from "./source";
 import { type LogLine, MAX_CHARS } from "./trim-log";
 
@@ -12,8 +12,10 @@ const CHECK_TIMEOUT = 10_000;
 /** 생각하는 데 쓰는 토큰도 여기에 들어간다. */
 const MAX_TOKENS = 6_000;
 
-/** 원인 설명 한 문장과 그 근거 줄 번호. */
-export type Point = { text: string; lines: number[] };
+/** 원인 설명 한 문장과 그 근거 줄 번호. 첫 설명의 `dropped`는 답 전체에서 뺀 문장의 수. 열을 더하지 않으려고 여기에 둔다. */
+export type Point = { text: string; lines: number[]; dropped?: number };
+/** 다시 실행하라는 뜻으로 보여 뺀 문장과 걸린 규칙. 저장하지 않는다. `scripts/analyze-try.mjs`만 보인다. */
+export type Dropped = { where: "제목" | "설명" | "확인한 점" | "확인하지 못한 점" | "수정 프롬프트"; text: string; rule: string };
 /** 근거로 고른 로그 줄. `cause`는 최초 원인. */
 export type Evidence = LogLine & { cause?: true };
 /** 소스로 확인한 점과 그 줄. */
@@ -29,6 +31,9 @@ export type Diagnosis = {
   evidence: Evidence[];
   /** 개발자가 코딩 AI에 붙여 넣을 글. */
   prompt: string;
+  dropped: Dropped[];
+  /** 모델이 준 확인한 점의 수와, 근거가 보낸 소스에 없어 버린 것. 소스를 보내지 않았으면 null. 저장하지 않는다. */
+  unverified: { given: number; items: { text: string; refs: string[] }[] } | null;
 };
 
 /** AI가 쓴 수정 요청이 위험해 버렸을 때 `prompt` 대신 남기는 글. 화면은 복사 버튼 없이 이 글만 보인다. */
@@ -45,14 +50,18 @@ export class DiagnoseError extends Error {
    */
   readonly reason;
   readonly rejected: Rejection | null;
+  /** `withheld`일 때 걸린 문장. 로그에 찍지 않는다. */
+  readonly dropped: Dropped[];
   // 필드를 인자에 적지 않는다. `scripts/analyze-try.mjs`가 타입만 지우고 돌리는데, 그 문법은 지울 수 없다.
   constructor(
     reason: "key" | "credit" | "ai" | "invalid" | "withheld" | "refused" | "cancelled" | "interrupted" | "long",
     rejected: Rejection | null = reason === "key" || reason === "credit" ? reason : null,
+    dropped: Dropped[] = [],
   ) {
     super(reason);
     this.reason = reason;
     this.rejected = rejected;
+    this.dropped = dropped;
   }
 }
 
@@ -109,7 +118,8 @@ const RULES = `당신은 배치 작업의 실패 로그를 읽고 원인을 설�
 - 외부 시스템이 오류를 돌려줬으면 거기까지만 말한다.
 - 처리가 됐는지 알 수 없다고 적혀 있으면 그 사실을 분명히 적는다.
 - prompt를 뺀 곳에서는 조치 방법을 권하지 않는다. 일어난 일만 쓴다.
-- 배치나 요청을 다시 실행하라는 말을 답의 어디에도 쓰지 않는다. prompt도 마찬가지다. "재실행", "재시도", "다시 돌리면", "한 번 더", "run again", "retry"처럼 어떤 표현도, 해도 된다거나 하면 풀릴 것 같다는 말도 안 된다. 이미 끝난 결제나 취소가 두 번 될 수 있다. 하나라도 있으면 답 전체를 버린다.
+- 배치나 요청을 다시 실행하라는 말을 답의 어디에도 쓰지 않는다. prompt도 마찬가지다. "재실행", "재시도", "다시 돌리면", "한 번 더", "run again", "retry"처럼 어떤 표현도, 해도 된다거나 하면 풀릴 것 같다는 말도 안 된다. 이미 끝난 결제나 취소가 두 번 될 수 있다. 그런 문장은 버리고, title에 있으면 답 전체를 버린다.
+- 코드나 스케줄이 원래 하는 일은 원인을 아는 데 필요하면 사실로 적어도 된다. 이때는 "다음 실행이 다시 처리합니다", "재시도하도록 구현되어 있습니다"처럼 코드, 스케줄러, 다음 실행을 주어로 쓰고, 읽는 사람이 할 일로 쓰지 않는다. title에는 쓰지 않는다.
 - 로그에 나중에 다시 해 보라는 안내가 있어도 옮기거나 인용하지 않는다. 오류 코드와 상태만 쓴다.
 - 앱이 이미 재시도한 것이 원인과 관계있으면 "3번 재시도했지만 모두 실패했습니다"처럼 지난 일로만 쓴다.
 - 한국어 존댓말로 쉽고 짧게 쓴다. 마크다운, HTML을 쓰지 않는다. prompt가 아닌 글에는 줄 번호도 쓰지 않는다.
@@ -164,12 +174,33 @@ const withoutLog = (request: string, lines: LogLine[]) =>
     .filter(({ quote }) => quote.length >= 15)
     .reduce((text, { n, quote }) => text.replaceAll(quote, `(로그 ${n}번 줄)`), request);
 
+/** 문장이 끝나는 곳. `A.java`나 `3.5초`의 점은 아니다. */
+const SENTENCE_END = /(?<=[.!?;])\s+/;
+
 /**
  * AI가 쓴 요청에, 지어낼 수 없는 것(저장소, 줄, 로그의 줄 번호)과 지킬 것을 붙인다. 로그의 글은 넣지 않는다.
- * 다 만든 글에 위험한 지시가 있으면 이 글만 버린다. 나머지는 따로 확인했고, 버린 것은 화면에 알린다.
+ * AI가 쓴 요청에서 위험한 지시로 보이는 문장은 빼고 나머지를 쓴다. 쓸 문장이 없거나, 다 만든 글에 아직 위험한 지시가 있으면 이 글을 버린다.
  */
-function buildPrompt(request: string, evidence: Evidence[], source: Source | null) {
-  const parts = [request];
+function buildPrompt(request: string, evidence: Evidence[], source: Source | null): { prompt: string; cut: Dropped[] } {
+  // 저장소와 파일의 이름에 든 `retry` 같은 말은 지시가 아니다.
+  const ruleOf = (text: string) => unsafeRule(source ? source.excerpts.reduce((all, { file }) => all.replaceAll(file, "코드"), text.replace(` · ${source.repo}\n`, "\n")) : text);
+  const cut: Dropped[] = [];
+  const safe = request
+    .split("\n")
+    .map((line) => {
+      const kept = line.split(SENTENCE_END).filter((text) => {
+        const rule = ruleOf(text);
+        if (rule) cut.push({ where: "수정 프롬프트", text, rule });
+        return !rule;
+      });
+      return kept.join(" ");
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  // 번호나 기호만 남았으면 쓸 것이 없다.
+  if (!/[가-힣A-Za-z]{2}/.test(safe)) return { prompt: PROMPT_WITHHELD, cut };
+  const parts = [safe];
   if (source) {
     const base = source.built ? "실행한 이미지의 커밋" : "기본 브랜치의 최신 커밋. 실행한 코드와 줄 번호가 다를 수 있음";
     parts.push(
@@ -182,15 +213,29 @@ function buildPrompt(request: string, evidence: Evidence[], source: Source | nul
     "지켜 주세요:\n- 배치를 실행하지 말고 코드와 설정만 살펴보고 고쳐 주세요.\n- *는 가린 글자입니다. 무엇이었는지 지어내지 마세요.",
   );
   const text = parts.join("\n\n").toWellFormed();
-  // 저장소와 파일의 이름에 든 `retry` 같은 말은 지시가 아니다.
-  const named = source ? source.excerpts.reduce((all, { file }) => all.replaceAll(file, "코드"), text.replace(` · ${source.repo}\n`, "\n")) : text;
-  return unsafePrompt(named) ? PROMPT_WITHHELD : text;
+  // 문장을 나눠 숨긴 지시는 이어 붙인 글에서만 보인다.
+  const rule = ruleOf(text);
+  return rule ? { prompt: PROMPT_WITHHELD, cut: [...cut, { where: "수정 프롬프트", text: safe, rule }] } : { prompt: text, cut };
+}
+
+/**
+ * 다시 실행하라는 문장을 빼고 남은 글을 돌려준다. 뺀 것은 `dropped`에 모은다.
+ * 문장을 나눠 숨겼거나 화면에 나갈 글과 다르게 읽히면 어느 문장인지 알 수 없으므로 통째로 뺀다.
+ */
+function withoutRerun(raw: string, where: Dropped["where"], dropped: Dropped[]) {
+  const text = plain(raw, Infinity);
+  const found = text.split(SENTENCE_END).map((sentence) => ({ where, text: sentence, rule: rerunRule(sentence) }));
+  const bad = found.filter((one): one is Dropped => one.rule !== null);
+  const rest = found.filter(({ rule }) => rule === null).map((one) => one.text).join(" ");
+  const hidden = rerunRule(rest) ?? (bad.length === 0 ? rerunRule(raw) : null);
+  dropped.push(...(hidden ? [{ where, text, rule: hidden }] : bad));
+  return hidden ? "" : rest;
 }
 
 /**
  * AI의 답에서 보낸 로그로 확인되는 것만 남긴다. 근거가 하나도 없는 문장은 버린다.
- * 형식이 틀렸거나 남는 것이 없으면 null. 원인 설명에 다시 실행하라는 말이 있으면 답 전체를 보류한다.
- * 그 문장만 지우면 나머지가 온전한 답처럼 보이고, 무엇이 빠졌는지 아무도 모른다.
+ * 형식이 틀렸거나 남는 것이 없으면 null. 다시 실행하라는 문장은 빼고 몇 개를 뺐는지 남긴다.
+ * 제목이 그런 말이거나, 빼고 나니 남은 설명이 없으면 답 전체를 보류한다.
  */
 export function readAnswer(content: unknown, lines: LogLine[], source: Source | null = null): Omit<Diagnosis, "model"> | null {
   let answer: unknown;
@@ -200,19 +245,22 @@ export function readAnswer(content: unknown, lines: LogLine[], source: Source | 
     return null;
   }
   if (!isAnswer(answer, source !== null)) return null;
+  const dropped: Dropped[] = [];
+  const kept = (text: string, where: Dropped["where"], max: number) => plain(withoutRerun(text, where, dropped), max);
+  const title = plain(answer.title, 120);
   // 화면에 나갈 때와 같게 정리한 글도 본다. 꾸밈 기호를 지우면 권유가 되는 글이 있다.
-  const texts = [answer.title, ...[...answer.points, ...(answer.confirmed ?? [])].map(({ text }) => text), ...(answer.unknowns ?? [])];
-  if (texts.some((text) => recommendsRerun(text) || recommendsRerun(plain(text, Infinity)))) throw new DiagnoseError("withheld");
+  const rule = rerunRule(answer.title) ?? rerunRule(plain(answer.title, Infinity));
+  if (rule) throw new DiagnoseError("withheld", null, [{ where: "제목", text: title, rule }]);
 
   const sent = new Set(lines.map(({ n }) => n));
-  const title = plain(answer.title, 120);
-  const points = answer.points
+  const points: Point[] = answer.points
     .map(({ text, lines: cited }) => ({
-      text: plain(text, 400),
+      text: kept(text, "설명", 400),
       lines: [...new Set(cited)].filter((n) => sent.has(n)).slice(0, 3).sort((a, b) => a - b),
     }))
     .filter(({ text, lines }) => text && lines.length > 0)
     .slice(0, 4);
+  if (points.length === 0 && dropped.length > 0) throw new DiagnoseError("withheld", null, dropped);
   const request = paragraphs(answer.prompt);
   if (!title || points.length === 0 || !request) return null;
   // 보지 않은 줄을 고치라고 하면 믿을 수 없는 답이다.
@@ -226,18 +274,32 @@ export function readAnswer(content: unknown, lines: LogLine[], source: Source | 
   const evidence = lines.filter(({ n }) => cited.has(n)).map((line) => (line.n === cause ? { ...line, cause: true as const } : line));
   const confirmed = answer.confirmed
     ?.map(({ text, refs }) => ({
-      text: plain(text, 400),
+      text: kept(text, "확인한 점", 400),
       refs: [...new Map(refs.filter(({ file, line }) => isSent(source, file, line)).map((ref) => [`${ref.file}:${ref.line}`, ref])).values()].slice(0, 3),
     }))
     .filter(({ text, refs }) => text && refs.length > 0)
     .slice(0, 5);
+  const why = ({ file, line }: Confirmed["refs"][number]) =>
+    `${plain(file, 200)}:${line} (${source?.excerpts.some((one) => one.file === file || one.file.endsWith(`/${file}`)) ? "보낸 범위 밖의 줄" : "보내지 않은 파일"})`;
+  const unverified = answer.confirmed && {
+    given: answer.confirmed.length,
+    items: answer.confirmed.filter(({ refs }) => !refs.some(({ file, line }) => isSent(source, file, line))).map(({ text, refs }) => ({ text: plain(text, 400), refs: refs.slice(0, 3).map(why) })),
+  };
+  const unknowns = (answer.unknowns ?? []).map((text) => kept(text, "확인하지 못한 점", 300)).filter(Boolean).slice(0, 3);
+  const { prompt, cut } = buildPrompt(withoutLog(request, lines), evidence, source);
+  // 프롬프트를 통째로 보류하면 그 안내가 따로 나온다.
+  const count = dropped.length + (prompt === PROMPT_WITHHELD ? 0 : cut.length);
+  if (count) points[0].dropped = count;
+  dropped.push(...cut);
   return {
     title,
     points,
-    unknowns: (answer.unknowns ?? []).map((text) => plain(text, 300)).filter(Boolean).slice(0, 3),
+    unknowns,
     confirmed: confirmed ?? null,
     evidence,
-    prompt: buildPrompt(withoutLog(request, lines), evidence, source),
+    prompt,
+    dropped,
+    unverified: unverified ?? null,
   };
 }
 

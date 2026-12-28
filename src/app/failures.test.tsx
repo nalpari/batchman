@@ -94,3 +94,9 @@ test("다시 받지 못했으면 이유를 말하고 이전 결과를 그대로 
   expect(shown).toContain("새 결과를 받지 못해 이전 결과를 보입니다. AI의 답에 다시 실행하라는 말이 있어 보류했습니다.");
   expect(shown).toMatch(/원인 설명 하나.*버튼.*이유는 알 수 없습니다/);
 });
+
+test("다시 실행하라는 문장을 뺐으면 몇 개인지 알린다", () => {
+  const shown = (points: object[]) => text(renderToStaticMarkup(<Cause failure={{ ...failure, points: points as typeof failure.points }} blocked={null} />));
+  expect(shown([{ text: "설명", lines: [12], dropped: 2 }])).toContain("다시 실행하라거나 위험한 지시로 보이는 문장 2개를 뺐습니다.");
+  for (const point of [{ text: "설명", lines: [12] }, { text: "설명", lines: [12], dropped: "x" }]) expect(shown([point])).not.toContain("뺐습니다");
+});

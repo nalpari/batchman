@@ -143,6 +143,7 @@ export async function getFailure(env: string, id: string) {
     unread: analysis.error !== null,
     // 테이블은 아무 JSON이나 담을 수 있어, 화면이 깨지지 않게 모양이 맞는 것만 쓴다.
     points: list<Point>(points, ({ text, lines }) => typeof text === "string" && Array.isArray(lines)),
+    /** 다시 실행하라는 뜻으로 보여 뺀 문장의 수는 첫 설명에 들어 있다. */
     unknowns: list<string>(unknowns, (text) => typeof text === "string"),
     /** 소스로 확인한 점. 소스를 보지 않았으면 null. */
     confirmed: Array.isArray(confirmed)
