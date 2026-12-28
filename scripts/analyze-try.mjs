@@ -1,0 +1,117 @@
+// 지난 실패 실행 하나로 원인 분석을 시험한다. 앱과 같은 코드로 로그를 읽고, 가리고, AI에 묻는다.
+// DB와 화면은 건드리지 않는다. 가리지 않은 로그, 키, 설정값은 찍지 않는다. 쓰는 법은 okf/development/ai-analysis.md에 있다.
+import { registerHooks } from "node:module";
+import { parseArgs } from "node:util";
+
+// 앱의 코드는 Next가 묶는 것을 전제로 확장자와 `@/`를 쓴다. Node가 찾을 수 있는 주소로 바꾼다.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/")) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
+    if (/^\.\.?\/(?!.*\.\w+$)/.test(specifier) && context.parentURL?.endsWith(".ts")) return next(`${specifier}.ts`, context);
+    if (/^next\/\w+$/.test(specifier)) return next(`${specifier}.js`, context);
+    return next(specifier, context);
+  },
+});
+
+const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈춘 시각>]
+  예: pnpm analyze:try 0123456789abcdef0123456789abcdef --at 2026-01-02T14:05:07+09:00
+  --at을 빼면 지난 14일의 로그에서 찾아 오래 걸릴 수 있습니다.
+  한 번 돌릴 때마다 OpenRouter에 실제로 물어 비용이 듭니다.`;
+const HOUR = 60 * 60_000;
+
+const print = (title, text) => console.log(`\n── ${title} ──\n${text}`);
+const count = (n) => n.toLocaleString("ko-KR");
+function stop(text) {
+  console.error(`\n${text}`);
+  process.exitCode = 1;
+}
+
+function readArgs() {
+  try {
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { at: { type: "string" } } });
+    const at = values.at === undefined ? null : Date.parse(values.at);
+    if (positionals.length !== 1 || !/^[\w-]{1,64}$/.test(positionals[0]) || Number.isNaN(at)) return null;
+    return { id: positionals[0], at };
+  } catch {
+    return null;
+  }
+}
+
+async function main() {
+  const args = readArgs();
+  if (!args) return stop(USAGE);
+  const missing = ["AWS_REGION", "BATCH_QA_CLUSTER", "BATCH_QA_FAMILY", "BATCH_QA_CONTAINER", "BATCH_QA_LOG_GROUP"].filter(
+    (name) => !process.env[name]?.trim(),
+  );
+  if (missing.length) return stop(`.env.local에 이 값이 없습니다: ${missing.join(", ")}`);
+
+  const { ANALYZE_LIMIT, readLog } = await import("../src/lib/analyze.ts");
+  const { currentLogin, stateOf } = await import("../src/lib/aws.ts");
+  const { checkKey, diagnose, DiagnoseError } = await import("../src/lib/openrouter.ts");
+  const { trimLog } = await import("../src/lib/trim-log.ts");
+  const { within } = await import("../src/lib/within.ts");
+  const deadline = Date.now() + ANALYZE_LIMIT;
+  const signal = AbortSignal.timeout(ANALYZE_LIMIT);
+
+  let events;
+  try {
+    const { name, source } = currentLogin();
+    if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
+    console.log("로그를 찾는 중...");
+    const stopped = args.at ?? Date.now();
+    // 스트림은 끝날 때 찍히는 줄로도 찾을 수 있어, 멈춘 시각을 알면 그 앞 두 시간만 본다.
+    const started = stopped - (args.at === null ? 14 * 24 * HOUR : 2 * HOUR);
+    const [started_at, stopped_at] = [started, stopped].map((time) => new Date(time).toISOString());
+    events = await within(signal, readLog(source, { task_id: args.id, started_at, stopped_at }, signal));
+  } catch (error) {
+    // 오류 원문에는 계정 번호나 설정값이 들어 있을 수 있어 이름만 찍는다.
+    const hint = stateOf(error) === "disconnected" ? "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요." : "권한, 네트워크, 로그 그룹 설정을 확인하세요.";
+    return stop(`로그를 읽지 못했습니다 (${error?.name ?? "알 수 없음"}). ${hint}`);
+  }
+  if (!events) return stop("이 태스크의 로그를 찾지 못했습니다. 태스크 ID와 --at을 확인하세요. 보관 기간이 지났을 수도 있습니다.");
+
+  const log = trimLog(events);
+  const raw = events.map(({ message }) => message.replace(/\r?\n$/, ""));
+  const lines = raw.reduce((sum, message) => sum + message.split("\n").length, 0);
+  const chars = raw.reduce((sum, message) => sum + message.length, 0);
+  print("크기", `읽은 로그: ${count(lines)}줄, ${count(chars)}자\nAI에 보내는 글: ${count(log.lines.length)}줄, ${count(log.text.length)}자`);
+  print("AI에 보내는 글 (가린 뒤)", log.text);
+  if (log.lines.length === 0) return stop("분석할 줄이 없습니다.");
+
+  const key = process.env.OPENROUTER_API_KEY?.trim();
+  if (!key) return stop("OPENROUTER_API_KEY가 없어 AI에 묻지 않았습니다. .env.local에 넣고 다시 하세요.");
+  const state = await checkKey(key, signal);
+  if (state !== "ok") {
+    const why = { key: "키가 거절됐습니다", credit: "쓸 수 있는 잔액이 없습니다", unknown: "키를 확인하지 못했습니다" }[state];
+    return stop(`OpenRouter: ${why}. AI에 묻지 않았습니다.`);
+  }
+
+  console.log("\nAI에 묻는 중...");
+  const used = [];
+  const usage = () => {
+    const sum = (name) => used.reduce((total, one) => total + (typeof one?.[name] === "number" ? one[name] : 0), 0);
+    if (!used.some((one) => typeof one?.prompt_tokens === "number")) return "사용량: 응답에 없음";
+    const cost = used.some((one) => typeof one?.cost === "number") ? `$${Number(sum("cost").toFixed(6))}` : "응답에 없음";
+    return `답을 받은 횟수: ${used.length}\n토큰: 입력 ${count(sum("prompt_tokens"))}, 출력 ${count(sum("completion_tokens"))}\n비용: ${cost}`;
+  };
+  try {
+    const { model, title, points, unknowns } = await diagnose(key, log, signal, deadline, (one) => used.push(one));
+    const list = (items) => items.map((item) => `- ${item}`).join("\n") || "- 없음";
+    print("AI의 답 (확인을 통과한 것)", `원인: ${title}\n${list(points.map(({ text, lines }) => `${text} (근거 ${lines.join(", ")}번 줄)`))}`);
+    print("로그로 확인하지 못한 점", list(unknowns));
+    print("모델과 사용량", `모델: ${model}\n${usage()}`);
+  } catch (error) {
+    const WHY = {
+      withheld: "AI의 답에 다시 실행하라는 말이 있어 보류했습니다.",
+      invalid: "AI의 답에서 로그로 확인되는 원인을 찾지 못했습니다.",
+      refused: "AI가 이 로그를 받지 않았습니다.",
+      key: "키가 거절됐습니다.",
+      credit: "쓸 수 있는 잔액이 없습니다.",
+    };
+    const reason = error instanceof DiagnoseError ? error.reason : "failed";
+    print("모델과 사용량", usage());
+    stop(`분석하지 못했습니다 (${reason}). ${WHY[reason] ?? "AI가 제때 답하지 않았거나 오류를 돌려줬습니다."}`);
+  }
+}
+
+await main().catch((error) => stop(`실행하지 못했습니다 (${error?.name ?? "알 수 없음"}).`));
