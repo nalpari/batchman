@@ -24,6 +24,7 @@ sources:
 - Next.js 16.5 (App Router, `src/app`), React 19.3, Tailwind CSS v4, TypeScript[^package-json]
 - Supabase 클라이언트(`@supabase/ssr`, `@supabase/supabase-js`)를 [로그인](../development/auth.md)에 쓴다.[^package-json]
 - AWS SDK(`@aws-sdk/client-sts`, `@aws-sdk/credential-providers`)를 [AWS 연결 상태](../development/aws-connection.md)와 수집에 쓴다. ECS와 로그 클라이언트는 `collector/`의 것을 쓴다.[^package-json]
+- `@aws-sdk/client-codecommit`으로 [연결한 저장소](../development/ai-analysis.md#저장소-연결)의 소스를 읽는다. GitHub는 SDK 없이 `fetch`로 읽는다.[^package-json]
 - 원인 분석은 SDK 없이 `fetch`로 OpenRouter를 부른다.
 - `@smithy/core`의 설정 파서로 AWS 프로필 목록을 읽는다.[^package-json]
 - `@napi-rs/keyring`으로 AWS 키를 [OS 자격 증명 저장소](../development/aws-connection.md)에 보관한다.[^package-json]

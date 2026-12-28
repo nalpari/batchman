@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+* **Update**: 다시 받다가 꺼진 실행을 자동 분석이 이어받을 때 표시를 비우는 것과, 다시 받을 때마다 화면을 새로 확인하는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영하고 고치지 않기로 한 한계를 더함.
+* **Update**: 실패한 실행 하나의 분석을 버튼으로 다시 받는 기능과 `redo_analysis()`를 [AI 원인 분석](development/ai-analysis.md)에, `redo` 동작을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 새 Supabase 프로젝트에 한 번에 실행할 SQL을 만드는 `pnpm db:sql`을 [실행 기록 수집](development/collector.md)에 추가.
+* **Update**: 소스와 AI의 답에서 비밀 값을 가리는 범위, 수정 프롬프트에 넣지 않는 것과 보류하는 조건, 저장소를 끊었을 때의 분석, 파일을 고르는 규칙, 5분이 다 됐을 때의 횟수, 판정에 쓰는 줄이 없는 로그를 찾는 방법을 [AI 원인 분석](development/ai-analysis.md)에 반영하고 한계를 더함.
+* **Update**: CodeCommit이나 GitHub 저장소를 연결해 오류가 난 줄의 소스를 함께 보고, 소스로 확인한 점과 수정 프롬프트를 남기는 기능을 [AI 원인 분석](development/ai-analysis.md)에 반영. [AWS 연결 상태와 로그인](development/aws-connection.md)의 API와 [batchman](projects/batchman.md)의 의존성도 맞춤.
+* **Update**: 가린 값을 종류 없이 글자마다 `*`로 적어 길이와 구분 기호를 남기고, 전화번호는 첫 묶음만, 비밀 값은 언제나 `***`로 적도록 바꾼 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 지난 실행 하나로 분석을 시험하는 `pnpm analyze:try`와, 세 번째 리뷰에서 나왔지만 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영. [batchman](projects/batchman.md)의 명령에도 추가.
 * **Update**: 두 번째 리뷰를 반영해 이름표가 붙은 값을 먼저 가리는 것, 본문이 닫히는 곳을 찾는 규칙, 재실행 안내 문구, 403 처리, 환경 행 잠금, 화면을 다시 확인하는 규칙, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 자동 수집을 매시 0분부터 10분마다 한 번으로 바꾼 것을 [실행 기록 수집](development/collector.md)에, 안전한 것만 남기는 가리기, 15,000자 한도, 여러 PC를 합친 분석 한도, 키 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.
