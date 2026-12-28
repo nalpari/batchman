@@ -16,7 +16,9 @@ export type AwsChoice = { id: string } & (
 
 export type AwsKey = { accessKeyId: string; secretAccessKey: string };
 
-const choiceFile = () => join(homedir(), ".batchman", "aws-login.json");
+/** 이 PC에서 고른 것을 적는 파일. */
+export const stateFile = (name: string) => join(homedir(), ".batchman", name);
+const choiceFile = () => stateFile("aws-login.json");
 /** SDK가 읽을 수 있는 프로필 이름. */
 const PROFILE = /^[\w@+.%:/-]+$/;
 const ID = /^[\da-f-]{36}$/;
@@ -57,10 +59,14 @@ export function readChoice(): AwsChoice | null {
 /** 쓰다가 실패해도 전에 쓴 내용이 남는다. null이면 고른 것이 없던 때로 되돌린다. */
 export function writeChoice(choice: AwsChoice | null) {
   if (!choice) return rmSync(choiceFile(), { force: true });
-  const temporary = `${choiceFile()}.tmp`;
+  writeState("aws-login.json", choice);
+}
+
+export function writeState(name: string, value: object) {
+  const temporary = `${stateFile(name)}.tmp`;
   mkdirSync(dirname(temporary), { recursive: true });
-  writeFileSync(temporary, JSON.stringify(choice));
-  renameSync(temporary, choiceFile());
+  writeFileSync(temporary, JSON.stringify(value));
+  renameSync(temporary, stateFile(name));
 }
 
 /**
@@ -88,11 +94,12 @@ export async function ssoProfiles(): Promise<string[]> {
 }
 
 /** Windows 자격 증명 관리자나 macOS 키체인의 항목. 쓸 때만 라이브러리를 읽는다. */
-async function keyEntry() {
+export async function vaultEntry(account: string) {
   // 네이티브 모듈은 묶을 수 없어 node_modules에서 바로 읽는다.
   const { Entry } = await import(/* turbopackIgnore: true */ "@napi-rs/keyring");
-  return new Entry("batchman", "aws-key");
+  return new Entry("batchman", account);
 }
+const keyEntry = () => vaultEntry("aws-key");
 
 export async function saveKey(id: string, key: AwsKey) {
   (await keyEntry()).setPassword(JSON.stringify({ id, ...key }));
