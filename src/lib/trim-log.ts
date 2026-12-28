@@ -88,13 +88,13 @@ function bodyStart(line: string): { at: number } | null {
 type Block = { kind: string; end: (line: string) => number | null; body?: { entry: Line; count: number } };
 
 function openBlock(line: string, message: string): Omit<Block, "body"> | null {
-  if (/-----BEGIN(?!.*-----END)/.test(line)) return { kind: "비밀", end: (next) => (/-----END/.test(next) ? next.length : -1) };
+  if (/-----BEGIN(?!.*-----END)/.test(line)) return { kind: "값", end: (next) => (/-----END/.test(next) ? next.length : -1) };
   const label = endsWithLabel(message.slice(-200));
   if (label) {
     // 바로 다음 줄은 어떤 글자든 값이다. 비밀 값은 그 뒤에도 이어질 수 있다.
     let seen = false;
     return {
-      kind: label,
+      kind: "값",
       end: (next) => {
         if (seen) return label === "비밀" && TOKEN_REST.test(next) && !DIAGNOSTIC.test(next) ? -1 : null;
         seen = next.trim() !== "";
@@ -106,8 +106,8 @@ function openBlock(line: string, message: string): Omit<Block, "body"> | null {
   if (findSql(message.slice(0, MAX_LINE)) >= 0 || SQL_OPEN.test(message)) return { kind: "SQL", end: loose };
   if (/\bParameters:\s/.test(message)) return { kind: "값", end: loose };
   // 따옴표가 열린 채 끝났다.
-  if ((message.match(/"/g)?.length ?? 0) % 2) return { kind: "글", end: (next) => (next.includes('"') ? next.length : -1) };
-  if (TOKEN_END.test(message.slice(-MAX_LINE))) return { kind: "비밀", end: (next) => (TOKEN_REST.test(next) && !DIAGNOSTIC.test(next) ? -1 : null) };
+  if ((message.match(/"/g)?.length ?? 0) % 2) return { kind: "값", end: (next) => (next.includes('"') ? next.length : -1) };
+  if (TOKEN_END.test(message.slice(-MAX_LINE))) return { kind: "값", end: (next) => (TOKEN_REST.test(next) && !DIAGNOSTIC.test(next) ? -1 : null) };
   return null;
 }
 
@@ -115,31 +115,35 @@ function openBlock(line: string, message: string): Omit<Block, "body"> | null {
  * 여러 줄에 걸친 본문, SQL, 비밀 값, 글을 표시 하나로 바꾼다.
  * 줄을 고르고 나면 시작이 어디였는지 알 수 없어 고르기 전에 한다. 자르기 전의 줄 전체를 본다.
  * 본문은 괄호나 태그가 닫히면 끝난다. 그 뒤의 오류는 진짜 로그라 남긴다.
+ * `strict`이면 본문 안에 있는 스택 모양의 글도 본문으로 본다. 그 글로 소스 파일을 고르지 않게 한다.
  */
-function foldBlocks(lines: Line[]) {
+function foldBlocks(lines: Line[], strict = false) {
   const out: Line[] = [];
   let block: Block | null = null;
   let fold: { marker: Line; count: number } | null = null;
 
-  for (const entry of lines) {
+  /** 본문이 닫히는 줄. */
+  let until = -1;
+
+  for (const [i, entry] of lines.entries()) {
     const head = entry.line.slice(0, MAX_LINE); // 정규식이 읽는 길이를 묶는다.
-    if (block && (isRecord(head) || isTrace(head))) block = null;
+    if (block && (isRecord(head) || (isTrace(head) && !(strict && block.body && (i <= until || FRAME.test(head)))))) block = null;
     if (block) {
       const end = block.end(entry.line);
       if (end !== null) {
-        if (block.body) block.body.entry.tail = `[본문 ${++block.body.count}줄 생략]`;
+        if (block.body) block.body.entry.tail = `(본문 ${++block.body.count}줄 생략)`;
         else {
           if (!fold) {
             fold = { marker: { ...entry, marker: true }, count: 0 };
             out.push(fold.marker);
           }
-          fold.marker.line = `[${block.kind} ${++fold.count}줄 생략]`;
+          fold.marker.line = `(${block.kind} ${++fold.count}줄 생략)`;
         }
         if (end < 0) continue;
         block = null;
         fold = null;
         const rest = entry.line.slice(end).replace(/^[\s,;)\]}"']+/, "");
-        if (!rest) continue;
+        if (!rest || (strict && FRAME.test(rest))) continue;
         entry.line = rest;
       }
     }
@@ -161,14 +165,29 @@ function foldBlocks(lines: Line[]) {
       if (closed < 0 && end) {
         entry.line = entry.line.slice(0, from + start.at);
         entry.more = 0;
-        entry.tail = `[본문 ${message.length - start.at}자]`;
+        entry.tail = "(본문 1줄 생략)";
         block = { kind: "본문", end, body: { entry, count: 1 } };
+        if (strict) until = closingLine(lines, i, body);
         continue;
       }
     }
     block = openBlock(head, message);
   }
   return out;
+}
+
+/** `from`번째 줄에서 시작한 본문이 닫히는 줄. 새 기록이 나올 때까지 닫히지 않으면 -1. */
+function closingLine(lines: Line[], from: number, body: string) {
+  let close = closer(body.trimStart());
+  close?.(body);
+  for (let i = from + 1; i < Math.min(lines.length, from + 2_000); i++) {
+    const { line } = lines[i];
+    if (isRecord(line.slice(0, MAX_LINE))) return -1;
+    if (!close && line.trim() !== "") close = closer(line.trimStart());
+    if (!close && line.trim() !== "") return -1;
+    if (close && close(line) >= 0) return i;
+  }
+  return -1;
 }
 
 /** 라벨 다음 줄에서 시작하는 본문. 괄호나 태그로 시작하면 닫힐 때까지, 아니면 오류 문구가 나올 때까지다. */
@@ -183,6 +202,19 @@ function unlabeled(): Block["end"] {
     return DIAGNOSTIC.test(line) ? null : -1;
   };
 }
+
+const toLines = (events: LogEvent[]): Line[] =>
+  events
+    .flatMap(({ at, message }) =>
+      message
+        .replace(/\r?\n$/, "")
+        .split(/\r?\n/)
+        .map((line) => ({ at, line })),
+    )
+    .map((entry, i) => ({ ...entry, line: entry.line.replace(COLOR, ""), n: i + 1, more: 0 }));
+
+/** 본문, SQL, 비밀 값처럼 생략하는 글을 뺀 줄. 가리지 않은 글이라 밖으로 내보내지 않는다. */
+export const unfolded = (events: LogEvent[]) => foldBlocks(toLines(events), true).map(({ line }) => line);
 
 /** 앞과 뒤를 번갈아 고른다. 줄이 넘쳐도 처음 난 오류와 마지막 오류가 모두 남는다. */
 const fromBothEnds = (list: number[]) =>
@@ -201,16 +233,7 @@ function toLogLine({ n, at, line, more, marker, tail = "" }: Line): LogLine {
  * 진짜 이유가 ERROR보다 앞선 WARN에 있을 수 있어 둘을 같게 보고, 앞 줄도 함께 남긴다.
  */
 export function trimLog(events: LogEvent[]) {
-  const raw = foldBlocks(
-    events
-      .flatMap(({ at, message }) =>
-        message
-          .replace(/\r?\n$/, "")
-          .split(/\r?\n/)
-          .map((line) => ({ at, line })),
-      )
-      .map((entry, i) => ({ ...entry, line: entry.line.replace(COLOR, ""), n: i + 1, more: 0 })),
-  ).map((entry) => ({
+  const raw = foldBlocks(toLines(events)).map((entry) => ({
     ...entry,
     // 어차피 앞만 보므로 뒤는 버린다.
     line: entry.line.slice(0, KEEP).replace(CONTROL, ""),

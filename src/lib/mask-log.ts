@@ -2,15 +2,40 @@ import { isLogWord } from "./log-words";
 
 /**
  * 배치 로그 한 줄에서 안전하다고 아는 것만 남긴다. 남기는 것은 정해진 문구, 클래스·잡·단계 이름, 테이블·컬럼 이름,
- * 상태와 종료 코드, 소스 줄 번호, 건수와 걸린 시간이다. 값이 오는 자리는 무엇이 얼마나 있었는지만 적는다.
+ * 상태와 종료 코드, 소스 줄 번호, 건수와 걸린 시간이다. 값은 글자마다 `*`로 바꿔 길이와 구분 기호만 남긴다. 비밀 값은 길이도 남기지 않고 `***`로 적는다.
  * 이름표(`키=값`, `라벨: 값`)가 붙은 자리를 먼저 정한다. 그 안의 값은 클래스나 잡 이름처럼 보여도 남기지 않는다.
  * 여러 줄에 걸친 값은 `trim-log.ts`가 먼저 뺀다. 규칙은 okf/development/ai-analysis.md에 적는다.
  */
 
 /** 이보다 긴 줄은 앞만 본다. 정규식이 읽는 길이를 묶어 긴 줄이 서버를 붙잡지 못하게 한다. */
 export const MAX_LINE = 1_500;
+/** 비밀 값을 대신하는 글. 길이와 모양도 알리지 않는다. */
+const SECRET_MARK = "***";
+/** 이보다 긴 값은 별을 줄이고 글자 수를 적는다. */
+const MAX_STARS = 20;
+/** 잘린 줄의 끝. 여기까지 이어진 값은 뒤에 더 있었다. */
+const CUT = "\uf8ff";
 
-const SECRET =
+const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
+/** 글자와 숫자를 하나씩 `*`로 바꾸고 구분 기호와 공백은 남긴다. 그림 문자도 내용이라 바꾼다. */
+export function stars(value: string) {
+  const open = value.endsWith(CUT);
+  const letters = Array.from(graphemes.segment(open ? value.slice(0, -1) : value), ({ segment }) => segment);
+  if (open || letters.length > MAX_STARS) {
+    return `${"*".repeat(MAX_STARS)}…(${letters.length.toLocaleString("ko-KR")}자${open ? " 이상" : ""})`;
+  }
+  return letters.map((letter) => (/^[\s\p{P}\p{Sm}\p{Sc}]$/u.test(letter) ? letter : "*")).join("");
+}
+
+const PHONE = String.raw`(?<![\w.:-])(?:\+82[\s.·-]{0,2}\(?0?\d{1,2}|\(?0\d{1,2})[\s().·-]{0,3}\d{3,4}[\s().·-]{0,3}\d{4}(?!\d)`;
+/** 전화번호는 `010`, 지역번호, 국가번호까지만 남긴다. */
+const phone = (value: string) => {
+  const head = value.match(/^(?:\+82|\(?(?:02|0\d\d)\)?)/)?.[0] ?? "";
+  return head + stars(value.slice(head.length));
+};
+
+/** 비밀 값의 이름. `source.ts`도 쓴다. */
+export const SECRET =
   "pass(?:word|wd|phrase)?|pwd|secret(?:[_-]?key)?|token|credentials?|authorization|cookie|session[_-]?id|signature|(?:api|access|private|payment|pay|client)[_-]?(?:key|secret)|비밀번호|암호|토큰|인증\\s?(?:키|번호)|결제\\s?키|서명";
 /** 비밀 라벨 뒤에 와도 되는 낱말. "token expired"처럼 정해진 문구다. */
 const SECRET_WORD =
@@ -105,18 +130,19 @@ const digits = (text: string) => text.replace(/\D/g, "").length;
 
 /** 줄 하나를 가린다. 가렸거나 남기기로 정한 자리는 글자 하나로 바꿔 두어 뒤의 규칙이 다시 건드리지 못한다. `more`는 받기 전에 이미 잘린 길이. */
 export function maskLine(line: string, more = 0) {
-  const slots: { text: string; size: number }[] = [];
-  const put = (text: string, size = text.length) => {
-    slots.push({ text, size });
+  /** `text`는 내보낼 글, `raw`는 원래 글. 가린 자리를 품은 더 긴 값의 길이를 셀 때 원래 글을 쓴다. */
+  const slots: { text: string; raw: string }[] = [];
+  const slot = (c: string) => slots[c.charCodeAt(0) - 0xe000];
+  const raw = (text: string) => text.replace(/[\ue000-\uf8fe]/g, (c) => slot(c)?.raw ?? "");
+  const put = (text: string, original = text) => {
+    slots.push({ text, raw: raw(original) });
     return String.fromCharCode(0xe000 + slots.length - 1);
   };
+  const hide = (value: string) => put(stars(raw(value)), value);
+  const hidePhone = (value: string) => put(phone(raw(value)), value);
+  /** 비밀 값은 더 긴 값 안에 있어도 길이가 새지 않게 원래 글을 버린다. */
+  const secret = () => put(SECRET_MARK);
   const SLOT = "[\ue000-\uf8ff]";
-  const size = (text: string) => [...text].reduce((sum, c) => sum + (slots[c.charCodeAt(0) - 0xe000]?.size ?? 1), 0);
-  const hide = (kind: string, value: string) => put(`[${kind}]`, size(value));
-  /** 길이가 뜻을 갖는 값은 길이를 함께 적는다. */
-  const measure = (kind: string, value: string) => put(`[${kind} ${size(value)}자]`, size(value));
-  const generic = (value: string) =>
-    /^[\d.,-]*\d[\d.,-]*$/.test(value) ? put(`[숫자 ${digits(value)}자리]`, value.length) : measure("값", value);
 
   const cut = Math.max(0, line.length - MAX_LINE) + more;
   let text = line
@@ -125,49 +151,49 @@ export function maskLine(line: string, more = 0) {
     .normalize("NFKC")
     .replace(/\p{Cf}/gu, "")
     .slice(0, MAX_LINE);
+  if (cut) text += CUT;
 
   // 1. 비밀 값. 라벨 뒤는 쉼표나 &로 나뉜 다음 `키=`가 나올 때까지 모두 가린다.
   text = text
-    .replace(/-----BEGIN[^]*|-----END[^]*/g, (all) => hide("비밀", all))
-    .replace(/\beyJ[\w-]{4,}[\w.-]*/g, (all) => hide("비밀", all))
-    .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{8,}|\b(?:sk|pk|rk|ck|gh[a-z]|xox[a-z])[-_][\w-]{8,}/g, (all) => hide("비밀", all))
-    .replace(/\b(Bearer|Basic)\s+[^\s,;"'\])]+/gi, (all) => hide("비밀", all))
-    .replace(/(?<![\w%+=&.-])[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*/g, (all) => measure("본문", all))
+    .replace(/-----BEGIN[^]*|-----END[^]*/g, secret)
+    .replace(/\beyJ[\w-]{4,}[\w.-]*/g, secret)
+    .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{8,}|\b(?:sk|pk|rk|ck|gh[a-z]|xox[a-z])[-_][\w-]{8,}/g, secret)
+    .replace(/\b(Bearer|Basic)\s+[^\s,;"'\])]+/gi, secret)
+    .replace(/(?<![\w%+=&.-])[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*/g, (all) => (new RegExp(SECRET, "i").test(all) ? secret() : hide(all)))
+    .replace(/(:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/g, (_, user) => user + secret())
     .replace(
       new RegExp(String.raw`((?:${SECRET})["'\]]?\s*[=:]\s*)([^]+?)(?=[,;&]\s*["']?[\w가-힣.-]{1,40}["']?\s*[=:]|$)`, "gi"),
-      (all, label, value) => (/^null\s*[)\]}.]*$/.test(value) || new RegExp(`^${SLOT}+$`).test(value) ? all : label + hide("비밀", value)),
+      (all, label, value) => (/^null\s*[)\]}.]*$/.test(value) ? all : label + secret()),
     )
     .replace(
       new RegExp(String.raw`((?:${SECRET})${PARTICLE}\s*)(\[[^\]]*\]?|\([^)]*\)?|"[^"]*"?|'[^']*'?|(?<=\s)[!-~]+)`, "gi"),
-      (all, label, value) => (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? all : label + hide("비밀", value)),
+      (all, label, value) => (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? all : label + secret()),
     );
 
   // 2. 요청과 응답 본문. 시작한 곳부터 줄 끝까지 모두 뺀다.
   text = text
-    .replace(/((?:\b\w*(?:body|payload)|본문|전문)\s*[=:]\s*)([^]+)$/i, (_, label, value) => label + measure("본문", value))
-    .replace(/(\bParameters:\s*)(?!\[)([^]+)$/, (_, label, value) => label + measure("값", value))
-    .replace(/(?:\{\s*"|\[\s*[{"]\s*["}\]\w]*"|^\s*"[^"]*"\s*:)[^]*$/, (all) => measure("본문", all))
-    .replace(/(?<![\w.])<(?!(?:cl)?init>|local\d)[/?!A-Za-z][^<>]*>[^]*$/, (all) => measure("본문", all));
+    .replace(/((?:\b\w*(?:body|payload)|본문|전문)\s*[=:]\s*)([^]+)$/i, (_, label, value) => label + hide(value))
+    .replace(/(\bParameters:\s*)(?!\[)([^]+)$/, (_, label, value) => label + hide(value))
+    .replace(/(?:\{\s*"|\[\s*[{"]\s*["}\]\w]*"|^\s*"[^"]*"\s*:)[^]*$/, hide)
+    .replace(/(?<![\w.])<(?!(?:cl)?init>|local\d)[/?!A-Za-z][^<>]*>[^]*$/, hide);
 
   // 3. 서버와 사람을 가리키는, 모양이 분명한 값
   text = text
-    .replace(/arn:aws[\w-]*:[^\s"'`,;()[\]]+/gi, (all) => hide("ARN", all))
-    .replace(/\b(?:jdbc:[^\s,)\]"']+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'<>,)\]]+)/gi, (all) => hide("URL", all))
-    .replace(/(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, (all) => hide("이메일", all))
-    .replace(/(?<![\w.$-])(?:[\w.-]+\/)?\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.])/g, (all) => hide("서버 주소", all))
-    .replace(/(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}(?![\w:])/gi, (all) => hide("서버 주소", all))
-    .replace(/(UnknownHostException:\s*)([^\s:]+)/g, (_, label, value) => label + hide("서버 주소", value))
-    .replace(/(?<![\w.$-])(?:[a-z0-9_-]+\.)+(?:com|net|org|io|kr|jp|cn|dev|app|internal|local|cloud|aws)(?::\d+)?(?![\w.$(])/g, (all) =>
-      hide("서버 주소", all),
-    );
+    .replace(/arn:aws[\w-]*:[^\s"'`,;()[\]]+/gi, hide)
+    .replace(/\b(?:jdbc:[^\s,)\]"']+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'<>,)\]]+)/gi, hide)
+    .replace(/(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, hide)
+    .replace(/(?<![\w.$-])(?:[\w.-]+\/)?\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.])/g, hide)
+    .replace(/(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}(?![\w:])/gi, hide)
+    .replace(/(UnknownHostException:\s*)([^\s:]+)/g, (_, label, value) => label + hide(value))
+    .replace(/(?<![\w.$-])(?:[a-z0-9_-]+\.)+(?:com|net|org|io|kr|jp|cn|dev|app|internal|local|cloud|aws)(?::\d+)?(?![\w.$(])/g, hide);
 
   // 4. DB 오류에 찍힌 행
   text = text
-    .replace(/(\([\w", .]+\)\s*=\s*\()([^]*)\)/, (_, label, value) => `${put(label)}${generic(value)})`)
-    .replace(/(Failing row contains\s*)([^]+)$/i, (_, label, value) => label + measure("값", value));
+    .replace(/(\([\w", .]+\)\s*=\s*\()([^]*)\)/, (_, label, value) => `${put(label)}${hide(value)})`)
+    .replace(/(Failing row contains\s*)([^]+)$/i, (_, label, value) => label + hide(value));
 
   // 5. 이름표가 붙은 값과 SQL. 뒤의 규칙은 이 밖에 남은 글만 본다.
-  const marks = { put, hide, measure, generic };
+  const marks = { put, hide, hidePhone };
   text = maskPairs(text, marks);
 
   // 6. 앞에 무엇의 이름인지 적힌 식별자와, 클래스, 소스 위치, AWS 동작의 이름
@@ -184,7 +210,7 @@ export function maskLine(line: string, more = 0) {
         // `c.h.b.Kim`처럼 줄인 패키지는 무엇이든 될 수 있어 클래스 이름이 아는 낱말일 때만 남긴다.
         /^(?:[a-z]\.)+[A-Z]/.test(name) && !/(?:Exception|Error)/.test(name) && knownShare(name.split(".").at(-1)!) <= 0.5
           ? all
-          : put(name) + (hash ? `@${hide("식별자", hash)}` : ""),
+          : put(name) + (hash ? hide(hash) : ""),
     )
     .replace(/\b(?:ecs|ecr|s3|logs|sts|iam|sqs|sns|kms|ssm|secretsmanager|rds|lambda|dynamodb|events|ses):[A-Z][A-Za-z]{2,60}\b/g, (all) => put(all));
 
@@ -192,29 +218,30 @@ export function maskLine(line: string, more = 0) {
   text = text.replace(/(?<!\w)(["'])((?:(?!\1).)*)(?:\1(?!\w)|$)/g, (all, _, body, at, whole) =>
     new RegExp(`^(?:${SLOT}|[\\s,.:;])*$`).test(body) || FIXED_QUOTE.test(body) || isCode(body, whole.slice(Math.max(0, at - 24), at))
       ? put(all)
-      : put(all[0]) + measure("글", body) + put(all[0]),
+      : put(all[0]) + hide(body) + put(all[0]),
   );
 
   // 8. 라벨 없이 이어 쓴 것
   text = text
-    .replace(/(?<![\w.:-])(?:\+82[\s.·-]{0,2}\(?0?\d{1,2}|\(?0\d{1,2})[\s().·-]{0,3}\d{3,4}[\s().·-]{0,3}\d{4}(?!\d)/g, (all) => hide("전화", all))
-    .replace(ADDRESS, (all) => hide("주소", all))
-    .replace(/\d[\d,.]*\s?(?:[천만억]\s?)?원(?![인본래])/g, (all) => hide("금액", all))
+    .replace(new RegExp(PHONE, "g"), hidePhone)
+    .replace(ADDRESS, hide)
+    .replace(/\d[\d,.]*\s?(?:[천만억]\s?)?원(?![인본래])/g, hide)
     .replace(new RegExp(String.raw`((?:${PERSON})${PARTICLE}[\s(\[]+)([가-힣]{2,5})(?![가-힣])`, "g"), (all, label, value) =>
-      COMMON.test(value) || !new RegExp(`^${SURNAME}`).test(value) ? all : label + hide("이름", value),
+      COMMON.test(value) || !new RegExp(`^${SURNAME}`).test(value) ? all : label + hide(value),
     )
-    .replace(/[가-힣]{2,4}(?=\s?(?:고객|회원)?님)/g, (all) => (/^(?:고객|회원)$/.test(all) ? all : hide("이름", all)))
-    .replace(new RegExp(String.raw`(?<![가-힣])${SURNAME}[가-힣]{2}(?=\s(?:고객|회원|씨)(?![가-힣]))`, "g"), (all) => hide("이름", all))
+    .replace(/[가-힣]{2,4}(?=\s?(?:고객|회원)?님)/g, (all) => (/^(?:고객|회원)$/.test(all) ? all : hide(all)))
+    .replace(new RegExp(String.raw`(?<![가-힣])${SURNAME}[가-힣]{2}(?=\s(?:고객|회원|씨)(?![가-힣]))`, "g"), hide)
     .replace(new RegExp(String.raw`(?<![가-힣])${SURNAME}[가-힣]{2}(?=\s(?:주문|결제|환불|배송)(?![가-힣]))`, "g"), (all) =>
-      COMMON.test(all) || /[자사적된한할의은는을를이가로]$/.test(all) ? all : hide("이름", all),
+      COMMON.test(all) || /[자사적된한할의은는을를이가로]$/.test(all) ? all : hide(all),
     );
 
   // 9. 한글과 영어가 아닌 글자는 정해진 문구에 나오지 않는다. 남은 영어와 숫자는 아는 것만 남긴다.
-  text = text.replace(/[\p{L}\p{M}\p{N}_'-]*(?![A-Za-z가-힣])\p{L}[\p{L}\p{M}\p{N}_'-]*/gu, (all) => measure("글", all)).replace(
+  // 낱말의 첫 글자에서만 찾기 시작한다. 긴 낱말에서 글자마다 다시 읽지 않는다.
+  text = text.replace(/(?<![\p{L}\p{M}\p{N}_'-])[\p{L}\p{M}\p{N}_'-]*(?![A-Za-z가-힣])\p{L}[\p{L}\p{M}\p{N}_'-]*/gu, hide).replace(
     new RegExp(String.raw`(?<!\w)${DATE_TIME}|(?<![\w:])\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?![\w:])|[A-Za-z0-9_$][\w$]*(?:[.,:/+#~-][\w$]+)*`, "g"),
     (all: string, at: number, whole: string) => {
       if (/^20\d\d-\d\d-\d\d(?:[T ]|$)/.test(all) || /^\d\d:\d\d/.test(all)) return all;
-      return token(all, whole.slice(Math.max(0, at - 24), at), whole.slice(at + all.length, at + all.length + 24), { put, hide, generic });
+      return token(all, whole.slice(Math.max(0, at - 24), at), whole.slice(at + all.length, at + all.length + 24), { put, hide });
     },
   );
 
@@ -222,17 +249,16 @@ export function maskLine(line: string, more = 0) {
   text = text
     // 줄에 이름 같은 낱말 하나만 있거나 기호와 가린 자리 사이에 홀로 있으면 문구가 아니라 값이다.
     .replace(new RegExp(String.raw`(?<=^\s*|[:,/(\[|\t]\s*|${SLOT}\s*)${SURNAME}[가-힣]{2}(?=\s*(?:$|[,/)\]|\t]))`, "g"), (value) =>
-      EVENT.test(value) || COMMON.test(value) ? value : hide("이름", value),
+      EVENT.test(value) || COMMON.test(value) ? value : hide(value),
     )
     .replace(new RegExp(String.raw`((?:^|:)\s*)(${SURNAME}[가-힣]{1,3})\s*$`), (all, label, value) =>
-      EVENT.test(value) || COMMON.test(value) ? all : label + hide("이름", value),
+      EVENT.test(value) || COMMON.test(value) ? all : label + hide(value),
     );
 
   // 바꿔 둔 자리 안에 앞에서 바꿔 둔 자리가 또 있을 수 있다.
-  const restore = (part: string): string =>
-    part.replace(new RegExp(SLOT, "g"), (c) => restore(slots[c.charCodeAt(0) - 0xe000]?.text ?? ""));
+  const restore = (part: string): string => part.replace(/[\ue000-\uf8ff]/g, (c) => restore(slot(c)?.text ?? ""));
   const masked = restore(text);
-  return cut ? `${masked} …(${cut.toLocaleString("ko-KR")}자 생략)` : masked;
+  return cut ? `${masked} …(뒷부분 생략)` : masked;
 }
 
 /** 따옴표 안이 값이 아니라 코드인지. 자바의 NPE 메시지와 "limit of '10'"이 이렇다. */
@@ -240,12 +266,7 @@ const isCode = (body: string, before: string) =>
   (/\b(?:invoke|because|return value of|array)\s*$/.test(before) && /^[\w$.<>()[\],\ue000-\uf8ff]+$/.test(body)) ||
   (/\blimit of\s*$/.test(before) && /^\d{1,5}$/.test(body));
 
-type Marks = {
-  put: (text: string, size?: number) => string;
-  hide: (kind: string, value: string) => string;
-  measure: (kind: string, value: string) => string;
-  generic: (value: string) => string;
-};
+type Marks = Record<"put" | "hide" | "hidePhone", (text: string) => string>;
 
 /** `orderNo`, `order_no`, `주문 번호`의 마지막 낱말. */
 const lastWord = (key: string) => key.split(/[_.-]|(?<=[a-z0-9])(?=[A-Z])/).at(-1)!.toLowerCase();
@@ -316,7 +337,7 @@ function safeLength(key: string, before: string, rest: string, kind: Kind | unde
 
 /** `키=값`과 `라벨: 값`, SQL을 앞에서부터 하나씩 본다. 값 안에 든 SQL은 값이다. */
 function maskPairs(text: string, marks: Marks) {
-  const { hide, measure, generic, put } = marks;
+  const { put, hide, hidePhone } = marks;
   const pair = /(?<![\w가-힣.-])(["']?)([\w가-힣][\w가-힣.-]*)\1(\s*=(?![=>])\s*|\s*:(?![:/])\s*)/g;
   const sql = findSql(text);
   let out = "";
@@ -347,7 +368,7 @@ function maskPairs(text: string, marks: Marks) {
     // 이름표는 남긴다. 뒤의 영어 규칙이 가리지 못하게 한다.
     // `{홍길동=3}`처럼 이름표 자리에 온 사람 이름은 가린다.
     const person = !kind && new RegExp(`^${SURNAME}[가-힣]{2}$`).test(key) && !COMMON.test(key) && !EVENT.test(key);
-    out += text.slice(from, found.index) + (person ? whole.replace(key, hide("이름", key)) : whole.replace(/[A-Za-z][\w.-]*/, (name) => put(name)));
+    out += text.slice(from, found.index) + (person ? whole.replace(key, hide(key)) : whole.replace(/[A-Za-z][\w.-]*/, (name) => put(name)));
     const safe = safeLength(key, text.slice(Math.max(0, found.index - 24), found.index), rest, kind);
     const length = safe || valueLength(rest, kind);
     const value = rest.slice(0, length).trimEnd();
@@ -355,8 +376,8 @@ function maskPairs(text: string, marks: Marks) {
     if (safe || /^[\ue000-\uf8ff]+$/.test(value)) out += safe ? put(value) : value;
     else if (kind === "글") {
       const status = value.match(/^HTTP_\d{3}(?!\w)\s*/)?.[0] ?? "";
-      out += (status && put(status)) + (value.length > status.length ? measure("글", value.slice(status.length)) : "");
-    } else out += kind ? hide(kind, value) : generic(value);
+      out += (status && put(status)) + (value.length > status.length ? hide(value.slice(status.length)) : "");
+    } else out += kind === "전화" && new RegExp(`^["']?${PHONE}["']?$`).test(value) ? hidePhone(value) : hide(value);
   }
   if (sql >= from) skipSql();
   return out + text.slice(from);
@@ -380,7 +401,7 @@ export function endsWithLabel(line: string): "비밀" | "값" | null {
 }
 
 /** SQL의 구조와 이름은 남기고 값만 가린다. 가린 글과 SQL의 길이를 돌려준다. */
-function maskSql(text: string, { put, generic, measure }: Marks): [string, number] {
+function maskSql(text: string, { put, hide }: Marks): [string, number] {
   const part =
     /\s+|'(?:[^']|'')*(?:'|$)|\$(\w*)\$[^]*?(?:\$\1\$|$)|"[^"]*(?:"|$)|--.*$|\/\*[^]*?(?:\*\/|$)|\d+(?:\.\d+)?(?!\w)|[A-Za-z_\d][\w$.]*|[^\x00-\x7f\ue000-\uf8ff]+|[^]/y;
   const head = text.match(/^(?:###\s*SQL:|(?:Hibernate|Preparing):|SQL\s*\[)\s*/i)?.[0] ?? "";
@@ -403,18 +424,18 @@ function maskSql(text: string, { put, generic, measure }: Marks): [string, numbe
     if (/^[A-Za-z_]/.test(all)) {
       if (operand && !SQL_NEXT.test(all)) break;
       operand = compared && !SQL_VALUE.test(all) && !/^[.(]/.test(text.slice(part.lastIndex)) && !all.includes(".");
-      out += operand ? generic(all) : put(all);
+      out += operand ? hide(all) : put(all);
     } else if (/^['$]./.test(all)) {
-      out += put("'") + generic(all.replace(/^'|'$|^\$\w*\$|\$\w*\$$/g, "")) + put("'");
+      out += put("'") + hide(all.replace(/^'|'$|^\$\w*\$|\$\w*\$$/g, "")) + put("'");
       operand = true;
     } else if (all[0] === '"') {
       operand = compared || values > 0;
-      out += operand ? put('"') + generic(all.replaceAll('"', "")) + put('"') : put(all);
+      out += operand ? put('"') + hide(all.replaceAll('"', "")) + put('"') : put(all);
     } else if (/^\d/.test(all)) {
-      out += /(?:char|varying|numeric|decimal)$/i.test(text.slice(0, at).replace(/\($/, "")) ? put(all) : generic(all);
+      out += /(?:char|varying|numeric|decimal)$/i.test(text.slice(0, at).replace(/\($/, "")) ? put(all) : hide(all);
       operand = true;
     } else if (/^[^\x00-\x7f]/.test(all) && !/^[\ue000-\uf8ff]/.test(all)) {
-      out += measure("글", all);
+      out += hide(all);
       operand = true;
     } else {
       if (all === "(") {
@@ -439,7 +460,7 @@ function knownShare(text: string) {
   return parts.length ? parts.filter(isLogWord).length / parts.length : 0;
 }
 
-function token(text: string, before: string, after: string, { put, hide, generic }: Omit<Marks, "measure">): string {
+function token(text: string, before: string, after: string, { put, hide }: Pick<Marks, "put" | "hide">): string {
   if (/^\d[\d,.]*$/.test(text)) {
     const tail = text.match(/[.,]+$/)?.[0] ?? "";
     const number = tail ? text.slice(0, -tail.length) : text;
@@ -447,23 +468,23 @@ function token(text: string, before: string, after: string, { put, hide, generic
     if (/^\s?번(?!호)/.test(after) && digits(number) <= 2) return text;
     if (NUMBER_BEFORE.test(before) && digits(number) <= 5) return text;
     if (/^[1-5]\d\d$/.test(number) && STATUS_AFTER.test(after)) return text;
-    return generic(number) + tail;
+    return hide(number) + tail;
   }
   if (/^(?:\d+(?:ms|s|m|h))+$/.test(text) || /^HTTP_?\d{3}$|^HTTP\/[\d.]+$|^(?:UTF|SHA|MD|IPv)-?\d{1,3}$|^[A-Z]\w*(?:Job|Step|Exception|Error)$|^(?:ORA|PLS|SQL)-\d{3,5}$/.test(text)) return text;
   if (/SQL\s?state\s*[:=[(]*\s*$/i.test(before) && /^[0-9A-Z]{5}$/.test(text)) return text;
-  if (/^[A-Za-z]+-\d{1,2}$/.test(text)) return /^(?:\w*Pool|thread|main|exec|worker|partition)-/i.test(text) ? text : hide("식별자", text);
+  if (/^[A-Za-z]+-\d{1,2}$/.test(text)) return /^(?:\w*Pool|thread|main|exec|worker|partition)-/i.test(text) ? text : hide(text);
   // 기호로 이은 것은 조각마다 본다.
   if (/[.,:/+#~-]/.test(text) && !/\d/.test(text)) {
-    return text.replace(/[\w$]+/g, (part) => token(part, "", "", { put, hide, generic }));
+    return text.replace(/[\w$]+/g, (part) => token(part, "", "", { put, hide }));
   }
   if (/\d/.test(text)) {
     const [head, ...others] = text.split(/[,:/]/);
     // `실패,3건`처럼 쉼표로만 붙은 것은 나눠 본다.
-    if (others.length && !/\d/.test(head)) return text.replace(/[^,:/]+/g, (part) => token(part, before, after, { put, hide, generic }));
-    return isLogWord(text) ? text : hide("식별자", text);
+    if (others.length && !/\d/.test(head)) return text.replace(/[^,:/]+/g, (part) => token(part, before, after, { put, hide }));
+    return isLogWord(text) ? text : hide(text);
   }
   if (knownShare(text) === 1 || JOB_NAME.test(text)) return text;
-  return put(`[영문 ${text.length}자]`, text.length);
+  return hide(text);
 }
 
 /** 로거 이름의 마지막 부분. 클래스 이름 모양이고 아는 낱말이 절반을 넘어야 남긴다. 아니면 다른 글처럼 가린다. */
