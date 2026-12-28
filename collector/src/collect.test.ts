@@ -62,6 +62,7 @@ test("50분 안에 수집했으면 로그를 읽지 않는다", async () => {
 test.each([
   ["처음 실행", null],
   ["50분 넘게 비었을 때", minutesAgo(51)],
+  ["마지막 수집이 미래일 때", minutesAgo(-60)],
 ])("%s: ECS에 보이지 않는 실행만 로그로 채운다", async (_, last) => {
   store.lastCollectedAt.mockResolvedValue(last);
   await collectAll([env("qa")], aws, store, NOW);

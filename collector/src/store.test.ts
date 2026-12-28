@@ -28,3 +28,13 @@ test("로그에서 찾은 결과는 결과를 모르던 기록에만 쓴다", as
     status: "eq.UNKNOWN",
   });
 });
+
+test("수집 시각이 실제로 바뀌었을 때만 성공이다", async () => {
+  const answer = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal("fetch", answer);
+  const { markCollected } = createStore("http://localhost:1", "test");
+  answer.mockResolvedValueOnce(Response.json([{ code: "qa" }]));
+  await markCollected("qa", new Date());
+  answer.mockResolvedValueOnce(Response.json([]));
+  await expect(markCollected("qa", new Date())).rejects.toThrow("Supabase 저장 실패");
+});

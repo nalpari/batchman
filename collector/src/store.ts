@@ -1,11 +1,15 @@
 import { createClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EcsRun, LogRun, UnknownRun } from "./runs.ts";
 
 const CHUNK = 500;
 
-export function createStore(url: string, secretKey: string) {
-  const db = createClient(url, secretKey, { auth: { persistSession: false } });
+/** 접근 규칙을 건너뛰는 secret 키로 쓴다. 터미널 수집기만 쓴다. */
+export const createStore = (url: string, secretKey: string) =>
+  storeWith(createClient(url, secretKey, { auth: { persistSession: false } }));
 
+/** 받은 클라이언트의 권한으로 읽고 쓴다. */
+export function storeWith(db: SupabaseClient) {
   function check({ error }: { error: { message: string } | null }) {
     if (error) throw new Error(`Supabase 저장 실패: ${error.message}`);
   }
@@ -61,12 +65,14 @@ export function createStore(url: string, secretKey: string) {
     },
 
     async markCollected(env: string, at: Date) {
-      check(
-        await db
-          .from("environments")
-          .update({ last_collected_at: at.toISOString(), last_error: null })
-          .eq("code", env),
-      );
+      const { data, error } = await db
+        .from("environments")
+        .update({ last_collected_at: at.toISOString(), last_error: null })
+        .eq("code", env)
+        .select("code");
+      check({ error });
+      // 권한이 없거나 행이 없으면 오류 없이 아무것도 바뀌지 않는다.
+      if (data?.length !== 1) throw new Error("Supabase 저장 실패: 수집 시각이 바뀌지 않았습니다.");
     },
 
     async markFailed(env: string, reason: string) {
@@ -77,4 +83,4 @@ export function createStore(url: string, secretKey: string) {
   };
 }
 
-export type Store = ReturnType<typeof createStore>;
+export type Store = ReturnType<typeof storeWith>;

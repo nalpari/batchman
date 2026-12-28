@@ -1,20 +1,32 @@
-import { CloudWatchLogsClient, paginateFilterLogEvents } from "@aws-sdk/client-cloudwatch-logs";
+import { CloudWatchLogsClient, paginateFilterLogEvents, paginateGetLogEvents } from "@aws-sdk/client-cloudwatch-logs";
 import type { FilteredLogEvent } from "@aws-sdk/client-cloudwatch-logs";
 import { DescribeTasksCommand, ECSClient, paginateListTasks } from "@aws-sdk/client-ecs";
-import type { DesiredStatus, Task } from "@aws-sdk/client-ecs";
+import type { DesiredStatus, ECSClientConfig, Task } from "@aws-sdk/client-ecs";
 import type { BatchEnv } from "./config.ts";
 import { LOG_FILTER } from "./runs.ts";
 
-/** AWS 조회. 읽기 명령만 쓴다. */
-export function createAws(region: string) {
-  const ecs = new ECSClient({ region });
-  const logs = new CloudWatchLogsClient({ region });
+/** 메모리를 다 쓰지 않게 이보다 긴 로그는 읽다가 그만둔다. 보통은 수백 줄, 수십 KB다. */
+const MAX_LINES = 200_000;
+const MAX_BYTES = 20 * 1024 * 1024;
+
+/**
+ * AWS 조회. 읽기 명령만 쓴다. `client`의 자격 증명을 비우면 SDK의 기본 순서로 찾는다.
+ * `abortSignal`이 끝나면 하던 요청도 멈춘다.
+ */
+export function createAws(
+  region: string,
+  client: Pick<ECSClientConfig, "credentials" | "logger"> = {},
+  abortSignal?: AbortSignal,
+) {
+  const ecs = new ECSClient({ region, ...client });
+  const logs = new CloudWatchLogsClient({ region, ...client });
 
   async function listTasks(env: BatchEnv, desiredStatus: DesiredStatus) {
     const arns: string[] = [];
     const pages = paginateListTasks(
       { client: ecs },
       { cluster: env.cluster, family: env.family, desiredStatus },
+      { abortSignal },
     );
     for await (const page of pages) arns.push(...(page.taskArns ?? []));
     return arns;
@@ -31,6 +43,7 @@ export function createAws(region: string) {
       for (let i = 0; i < arns.length; i += 100) {
         const page = await ecs.send(
           new DescribeTasksCommand({ cluster: env.cluster, tasks: arns.slice(i, i + 100) }),
+          { abortSignal },
         );
         tasks.push(...(page.tasks ?? []));
         missing.push(...(page.failures ?? []).map((failure) => failure.arn!));
@@ -48,11 +61,55 @@ export function createAws(region: string) {
           endTime: until.getTime(),
           filterPattern: LOG_FILTER,
         },
+        { abortSignal },
       );
       for await (const page of pages) events.push(...(page.events ?? []));
       return events;
     },
+
+    /**
+     * 실행 한 건의 로그 전체. 앱의 원인 분석만 쓴다. 못 찾으면 null.
+     * 스트림 이름의 접두사는 설정에 없어, 그 시간대의 줄에서 태스크 ID로 끝나는 스트림을 찾는다.
+     */
+    async runLog(env: BatchEnv, id: string, since: Date, until: Date) {
+      const found = paginateFilterLogEvents(
+        { client: logs },
+        {
+          logGroupName: env.logGroup,
+          startTime: since.getTime(),
+          endTime: until.getTime(),
+          filterPattern: LOG_FILTER,
+        },
+        { abortSignal },
+      );
+      let logStreamName: string | undefined;
+      for await (const { events } of found) {
+        logStreamName = events?.find((e) => e.logStreamName?.endsWith(`/${env.container}/${id}`))?.logStreamName;
+        if (logStreamName) break;
+      }
+      if (!logStreamName) return null;
+
+      const lines: { at: number; message: string }[] = [];
+      let count = 0;
+      let bytes = 0;
+      const pages = paginateGetLogEvents(
+        { client: logs, stopOnSameToken: true }, // 끝에 닿으면 같은 토큰을 돌려준다.
+        { logGroupName: env.logGroup, logStreamName, startFromHead: true },
+        { abortSignal },
+      );
+      for await (const { events } of pages) {
+        for (const { timestamp, message = "" } of events ?? []) {
+          lines.push({ at: timestamp!, message });
+          // 이벤트 하나에 여러 줄이 들어 있을 수 있다.
+          count += message.split("\n").length;
+          bytes += Buffer.byteLength(message);
+        }
+        if (count > MAX_LINES || bytes > MAX_BYTES) throw Object.assign(new Error("로그가 너무 깁니다."), { name: "LogTooLong" });
+      }
+      return lines;
+    },
   };
 }
 
-export type Aws = ReturnType<typeof createAws>;
+/** 수집에 쓰는 조회. */
+export type Aws = Omit<ReturnType<typeof createAws>, "runLog">;

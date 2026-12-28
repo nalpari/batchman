@@ -65,6 +65,13 @@ export function judge(stopCode: string | undefined, exitCode: number | undefined
   return exitCode === 0 ? "SUCCEEDED" : "FAILED";
 }
 
+/**
+ * AWS가 쓴 글에서 ARN과 계정 번호를 가린다. 시작에 실패한 이유에는 역할의 ARN이나 이미지 주소가 들어 있을 수 있다.
+ * 저장한 글은 개발용 웹소켓으로 브라우저에도 나간다.
+ */
+const mask = (text: string | null) =>
+  text?.replace(/arn:aws[\w-]*:[^\s"'`,;()[\]]+/gi, "[ARN]").replace(/(?<!\d)\d{12}(?!\d)/g, "[계정]") ?? null;
+
 /** 끝난 태스크를 실행 기록으로 바꾼다. 아직 정리 중이라 종료 시각이 없으면 null. */
 export function fromTask(env: BatchEnv, task: Task): EcsRun | null {
   if (!task.stoppedAt) return null;
@@ -89,7 +96,7 @@ export function fromTask(env: BatchEnv, task: Task): EcsRun | null {
     status: judge(task.stopCode, container?.exitCode),
     exit_code: container?.exitCode ?? null,
     stop_code: task.stopCode ?? null,
-    stop_reason: container?.reason ?? task.stoppedReason ?? null,
+    stop_reason: mask(container?.reason ?? task.stoppedReason ?? null),
     commit: container?.image?.match(/:([^:/@]+)$/)?.[1] ?? null,
   };
 }
