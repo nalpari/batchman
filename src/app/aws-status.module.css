@@ -16,7 +16,20 @@
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .help .actions + p { margin-top: 16px; }
 .actions button:disabled { opacity: .5; cursor: default; }
+.bar { display: flex; align-items: center; gap: 28px; }
+.collect { display: flex; align-items: center; gap: 12px; }
+.collect p { font-size: 14px; color: var(--dim); }
+.collect p.error { color: var(--fail-text); }
+.collect button { min-height: 32px; padding: 0 12px; }
+.collect button:disabled { opacity: .5; cursor: default; }
 .help p.error { margin-top: 12px; color: var(--fail-text); }
+
+/* 글이 길어 머리글에 다 들어가지 않으면 수집만 아랫줄로 내린다. */
+@media (max-width: 1100px) {
+  .bar { display: contents; }
+  .collect { position: relative; order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 4px 12px; }
+  .collect .help { position: static; }
+}
 
 /* 좁은 화면에서는 프로필 이름과 "로그인"을 둘째 줄로 내려 머리글이 넘치지 않게 한다. */
 @media (max-width: 720px) {

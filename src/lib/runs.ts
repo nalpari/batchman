@@ -2,6 +2,9 @@ import { createClient } from "@/lib/supabase/server";
 import { endedBefore, toCounts } from "./run-lanes";
 import { summarize } from "./run-summary";
 
+/** 환경 스위치가 생기기 전까지 QA만 본다. */
+export const ENV = "qa";
+
 const DAY = 24 * 60 * 60_000;
 
 /**

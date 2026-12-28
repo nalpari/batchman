@@ -1,0 +1,140 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+
+// `scripts/analyze-try.mjs`를 실제로 띄운다. AWS와 OpenRouter의 답만 흉내 낸다.
+const TASK = "0123456789abcdef0123456789abcdef";
+const message = (level: string, text: string) => `2026-01-02T14:05:06.123+09:00 ${level} 1 --- [app] [main] c.s.SampleClient : ${text}`;
+const ANSWER = { title: "외부 API가 503을 돌려줬습니다", points: [{ text: "요청이 실패했습니다.", lines: [1] }], cause_line: 1, unknowns: ["이유는 로그에 없습니다."] };
+let server: Server;
+let home: string;
+let calls: { name: string; body: Record<string, unknown> }[];
+let answer: object;
+let logStatus: number;
+
+beforeAll(async () => {
+  home = mkdtempSync(join(tmpdir(), "batchman-try-"));
+  server = createServer(async (request, response) => {
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    const name = String(request.headers["x-amz-target"] ?? request.url).split(".").at(-1)!;
+    calls.push({ name, body: text ? JSON.parse(text) : {} });
+    const events = [{ timestamp: 1, message: message("WARN", "실패: payKey=sample_pay, doc_no=8812, status=500") }];
+    const [status, body] = {
+      FilterLogEvents: [logStatus, logStatus === 200 ? { events: [{ logStreamName: `p/app/${TASK}` }] } : { __type: "AccessDeniedException", message: "arn:aws:iam::123456789012:user/x" }],
+      GetLogEvents: [200, { events: "nextToken" in calls.at(-1)!.body ? [] : events, nextForwardToken: "end" }],
+      "/key": [200, { data: { limit_remaining: null } }],
+      "/chat": [200, { choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1234, completion_tokens: 56, cost: 0.00021 } }],
+    }[name] as [number, object];
+    response.writeHead(status, { "content-type": "application/x-amz-json-1.1" }).end(JSON.stringify(body));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const fake = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  writeFileSync(
+    join(home, "preload.mjs"),
+    `const real = fetch; globalThis.fetch = (url, init) => real("${fake}" + (String(url).endsWith("/key") ? "/key" : "/chat"), init);`,
+  );
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+  rmSync(home, { recursive: true });
+});
+beforeEach(() => {
+  [calls, answer, logStatus] = [[], ANSWER, 200];
+});
+
+/** 이 PC의 설정과 로그인을 읽지 않도록 환경을 비우고 시작한다. */
+function run(args: string[], env: Record<string, string> = {}) {
+  return new Promise<{ code: number | null; out: string }>((done) => {
+    const child = spawn(process.execPath, [`--import=${pathToFileURL(join(home, "preload.mjs"))}`, "scripts/analyze-try.mjs", ...args], {
+      env: { NODE_ENV: "test", SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...env },
+    });
+    let out = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (out += chunk));
+    child.once("close", (code) => done({ code, out }));
+  });
+}
+const READY = () => ({
+  AWS_ENDPOINT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  AWS_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+  AWS_SECRET_ACCESS_KEY: "sample",
+  AWS_REGION: "us-east-1",
+  BATCH_QA_CLUSTER: "c",
+  BATCH_QA_FAMILY: "f",
+  BATCH_QA_CONTAINER: "app",
+  BATCH_QA_LOG_GROUP: "secret-group",
+  OPENROUTER_API_KEY: "test-key-value",
+});
+const names = () => calls.map(({ name }) => name);
+
+test.each([
+  ["태스크 ID가 없음", []],
+  ["태스크 ID의 모양이 틀림", ["a/b"]],
+  ["시각이 틀림", [TASK, "--at", "어제"]],
+  ["모르는 옵션", [TASK, "--all"]],
+  ["ID가 둘", [TASK, TASK]],
+])("%s: 사용법만 보이고 아무것도 부르지 않는다", async (_, args) => {
+  const { code, out } = await run(args, READY());
+  expect(code).toBe(1);
+  expect(out).toContain("pnpm analyze:try <태스크 ID>");
+  expect(calls).toEqual([]);
+}, 20_000);
+
+test("설정이 없으면 빠진 이름만 알리고 끝난다", async () => {
+  const { code, out } = await run([TASK], { AWS_REGION: "us-east-1" });
+  expect(code).toBe(1);
+  expect(out).toContain("BATCH_QA_LOG_GROUP");
+  expect(out).not.toMatch(/us-east-1|at .*\.ts/);
+  expect(calls).toEqual([]);
+}, 20_000);
+
+test("AI에 보낸 그대로의 가린 로그와 확인한 답, 사용량을 보이고 원문과 비밀 값은 보이지 않는다", async () => {
+  const { code, out } = await run([TASK, "--at", "2026-01-02T16:01:00+09:00"], READY());
+  expect(out).toContain("실패: payKey=[비밀], doc_no=[식별자], status=500");
+  expect(code).toBe(0);
+  expect(names()).toEqual(["FilterLogEvents", "GetLogEvents", "GetLogEvents", "/key", "/chat"]);
+  expect(calls[0].body).toMatchObject({ startTime: Date.parse("2026-01-02T04:56:00Z"), endTime: Date.parse("2026-01-02T07:06:00Z") });
+
+  const sent = (calls.at(-1)!.body.messages as { content: string }[])[1].content;
+  expect(out).toContain(sent.split("\n").slice(1, -1).join("\n"));
+  for (const part of [ANSWER.title, "요청이 실패했습니다. (근거 1번 줄)", "이유는 로그에 없습니다.", "anthropic/claude-haiku-5.5", "1,234", "56", "$0.00021"]) expect(out).toContain(part);
+  expect(out).not.toMatch(/sample_pay|8812|test-key-value|secret-group|AKIA/);
+}, 20_000);
+
+test("시각을 주지 않으면 지난 14일에서 찾는다", async () => {
+  await run([TASK], READY());
+  const { startTime, endTime } = calls[0].body as { startTime: number; endTime: number };
+  expect((endTime - startTime) / 86_400_000).toBeCloseTo(14, 1);
+}, 20_000);
+
+test("키가 없으면 가린 로그까지만 보이고 AI에는 보내지 않는다", async () => {
+  const { code, out } = await run([TASK], { ...READY(), OPENROUTER_API_KEY: "" });
+  expect(code).toBe(1);
+  expect(out).toContain("payKey=[비밀]");
+  expect(out).toContain("OPENROUTER_API_KEY");
+  expect(names()).not.toContain("/chat");
+}, 20_000);
+
+test("답이 보류되면 이유만 보인다", async () => {
+  answer = { ...ANSWER, title: "한 번 더 실행하세요." };
+  const { code, out } = await run([TASK], READY());
+  expect(code).toBe(1);
+  expect(out).toContain("다시 실행하라는 말이 있어 보류");
+  expect(out).not.toContain("한 번 더 실행하세요.");
+  expect(out).toContain("1,234");
+}, 20_000);
+
+test("AWS가 거절하면 오류 원문 없이 이유를 알린다", async () => {
+  logStatus = 400;
+  const { code, out } = await run([TASK], READY());
+  expect(code).toBe(1);
+  expect(out).toContain("AccessDeniedException");
+  expect(out).not.toMatch(/arn:|123456789012/);
+  expect(names()).toEqual(["FilterLogEvents"]);
+}, 20_000);

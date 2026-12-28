@@ -18,7 +18,7 @@ export type AwsStatus = {
 };
 
 /** 프로필 이름, SSO만 쓸 프로필, 키를 주는 함수, 또는 기본 자격 증명(`undefined`). */
-type Source = string | { sso: string } | (() => Promise<AwsKey>) | undefined;
+export type Source = string | { sso: string } | (() => Promise<AwsKey>) | undefined;
 
 const TIMEOUT = 8_000;
 
@@ -37,9 +37,31 @@ export function currentLogin(choice = readChoice()): Omit<AwsStatus, "state"> & 
   return { method: null, name: profile ?? "기본", source: profile };
 }
 
+/** 화면에서 본 로그인. 브라우저가 `AwsStatus`에서 받은 값을 그대로 돌려보낸다. */
+export type SeenLogin = { method?: unknown; name?: unknown; id?: unknown };
+
+/** 화면에서 본 로그인이 지금도 그대로인지. 끝 4자리가 같은 다른 키나 같은 프로필의 재로그인도 구분한다. */
+export function isSeen({ method, name, id }: SeenLogin, choice = readChoice()) {
+  const now = currentLogin(choice);
+  return method === now.method && name === now.name && id === now.id;
+}
+
 const ignore = () => {};
 /** SDK는 자격 증명을 갱신하지 못하면 계정 정보가 든 오류 원문을 콘솔에 찍는다. 이것을 넘기면 찍지 않는다. */
-const silent = { debug: ignore, info: ignore, warn: ignore, error: ignore };
+export const silent = { debug: ignore, info: ignore, warn: ignore, error: ignore };
+
+type Providers = typeof import("@aws-sdk/credential-providers");
+
+/** 고른 로그인으로만 자격 증명을 찾는다. SDK의 기본 체인은 프로필을 못 찾으면 서버에 붙은 역할로 넘어가므로 쓰지 않는다. */
+export function credentialsFor(source: Source, { createCredentialChain, fromEnv, fromIni, fromSSO }: Providers) {
+  // 앱을 켠 뒤에 바꾼 설정과 로그인도 읽는다.
+  const options = { ignoreCache: true, logger: silent };
+  if (typeof source === "function") return source;
+  // `fromIni`는 같은 이름의 고정 키가 있으면 SSO보다 먼저 쓴다. SSO를 골랐으면 SSO로만 찾는다.
+  if (typeof source === "object") return fromSSO({ profile: source.sso, ...options });
+  const fromProfile = fromIni({ profile: source, ...options });
+  return source ? fromProfile : createCredentialChain(fromEnv(), fromProfile);
+}
 
 type Done = (error: unknown, identity?: GetCallerIdentityCommandOutput) => void;
 
@@ -50,20 +72,10 @@ type Done = (error: unknown, identity?: GetCallerIdentityCommandOutput) => void;
 function askAws(source: Source, done: Done) {
   // 가드가 꺼져 있으면 SDK를 읽지도 않도록 여기서 가져온다.
   Promise.all([import("@aws-sdk/client-sts"), import("@aws-sdk/credential-providers")])
-    .then(([{ GetCallerIdentityCommand, STSClient }, { createCredentialChain, fromEnv, fromIni, fromSSO }]) => {
-      // 앱을 켠 뒤에 바꾼 설정과 로그인도 읽는다.
-      const options = { ignoreCache: true, logger: silent };
-      const credentials = () => {
-        if (typeof source === "function") return source;
-        // `fromIni`는 같은 이름의 고정 키가 있으면 SSO보다 먼저 쓴다. SSO를 골랐으면 SSO로만 찾는다.
-        if (typeof source === "object") return fromSSO({ profile: source.sso, ...options });
-        const fromProfile = fromIni({ profile: source, ...options });
-        return source ? fromProfile : createCredentialChain(fromEnv(), fromProfile);
-      };
+    .then(([{ GetCallerIdentityCommand, STSClient }, providers]) => {
       const client = new STSClient({
         region: "us-east-1", // 어느 리전에 물어도 답이 같다.
-        // SDK의 기본 체인은 프로필을 못 찾으면 서버에 붙은 역할로 넘어가므로 쓰지 않는다.
-        credentials: credentials(),
+        credentials: credentialsFor(source, providers),
       });
       client.send(new GetCallerIdentityCommand(), (error, identity) => {
         client.destroy();
@@ -73,11 +85,11 @@ function askAws(source: Source, done: Done) {
     .catch(done);
 }
 
-const NETWORK = /ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|TimeoutError|socket hang up/;
+export const NETWORK = /ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|TimeoutError|socket hang up/;
 const NO_LOGIN =
   /^(CredentialsProviderError|TokenProviderError|ExpiredToken(Exception)?|InvalidClientTokenId|SignatureDoesNotMatch|UnrecognizedClientException|UnauthorizedException)$/;
 
-function stateOf(error: unknown): AwsStatus["state"] {
+export function stateOf(error: unknown): AwsStatus["state"] {
   const { name, message } = error instanceof Error ? error : { name: "", message: "" };
   // SDK는 SSO 로그인 중 난 네트워크 오류도 자격 증명 오류로 감싸므로, 이름보다 먼저 본다.
   if (NETWORK.test(`${name} ${message}`)) return "failed";

@@ -124,6 +124,22 @@ test("시작하지 못했거나 값이 없는 태스크도 기록한다", () => 
   });
 });
 
+test.each([
+  [
+    "ResourceInitializationError: unable to pull secrets: User: arn:aws:sts::123456789012:assumed-role/sample/abc is not authorized to perform: x on resource: arn:aws:secretsmanager:r:123456789012:secret:sample",
+    "ResourceInitializationError: unable to pull secrets: User: [ARN] is not authorized to perform: x on resource: [ARN]",
+  ],
+  [
+    "CannotPullContainerError: 123456789012.dkr.ecr.r.example.com/sample:1 not found (arn:aws-cn:iam::123456789012:role/x)",
+    "CannotPullContainerError: [계정].dkr.ecr.r.example.com/sample:1 not found ([ARN])",
+  ],
+  ["exit 1234567890123 after 60 seconds", "exit 1234567890123 after 60 seconds"],
+])("종료 사유의 ARN과 계정 번호는 가리고 저장한다", (reason, saved) => {
+  expect(fromTask(ENV, task({ stoppedReason: reason }))?.stop_reason).toBe(saved);
+  const containers = [{ name: "app", exitCode: 1, reason }];
+  expect(fromTask(ENV, task({ containers }))?.stop_reason).toBe(saved);
+});
+
 const events = (stream: string, ...messages: string[]) =>
   messages.map((message, i) => ({
     logStreamName: `prefix/app/${stream}`,
@@ -228,7 +244,7 @@ test("끝났다는 줄이 없으면 결과를 모른다고 한다", () => {
 });
 
 test("로그에 잡 이름이 없으면 오류 줄이나 스케줄 이름에서 찾고, 그래도 없으면 비운다", () => {
-  const wrapped = "com.example.SingleRunJob@1a2b3c";
+  const wrapped = "com.example.OneOffJob@1a2b3c";
   const [bySchedule, byError, unknown] = fromLogs(ENV, [
     ...events("t1", launched(wrapped), recorded("payJob-daily", "2026-01-01T00:00:00Z")),
     ...events(

@@ -16,7 +16,8 @@ const LOG_GRACE = 15 * MINUTE;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
+/** 환경 하나를 한 번 수집한다. 앱은 이것만 부른다. */
+export async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
   const since = new Date(now.getTime() - DAY);
   const last = await store.lastCollectedAt(env.code);
   const unknown = await store.unknownRuns(env.code, since);
@@ -52,7 +53,8 @@ async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
   }
 
   let restored = 0;
-  const hasGap = !last || now.getTime() - last.getTime() > MAX_GAP;
+  // 시계가 빠른 PC가 남긴 미래의 시각이면 언제 수집했는지 모르는 것이다.
+  const hasGap = !last || last > now || now.getTime() - last.getTime() > MAX_GAP;
   if (hasGap || unknown.size > 0) {
     const events = await aws.logEvents(env, since, now);
     // 아직 도는 실행은 상태 줄이 없어 실패로 보인다. ECS에 보이는 실행은 모두 뺀다.
