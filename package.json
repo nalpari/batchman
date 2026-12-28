@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "analyze:try": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/analyze-try.mjs"
+    "analyze:try": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/analyze-try.mjs",
+    "db:sql": "node scripts/setup-sql.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-codecommit": "^3.1197.0",
