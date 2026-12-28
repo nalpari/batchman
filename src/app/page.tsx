@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getAllowedUser } from "@/lib/auth";
-import { getRecentRuns } from "@/lib/runs";
+import { ENV, getRecentRuns } from "@/lib/runs";
 import { AwsConnection } from "./aws-status";
 import { Brand } from "./brand";
 import { Lead } from "./lead";
@@ -8,9 +8,6 @@ import { Night } from "./night";
 
 // 허용 여부를 확인할 때까지 보여 줄 화면이 없어, 바로 뜨는지 검사하는 대상에서 뺀다.
 export const instant = false;
-
-// 환경 스위치가 생기기 전까지 QA만 본다.
-const ENV = "qa";
 
 export default async function Home() {
   const user = await getAllowedUser();
@@ -23,7 +20,8 @@ export default async function Home() {
       <header className="top">
         <Brand href="/" />
         <span className="dim ml-auto">{ENV.toUpperCase()} 환경</span>
-        <AwsConnection />
+        {/* `next dev`는 넘긴 값을 통째로 브라우저에 보내므로 시각만 넘긴다. */}
+        <AwsConnection collected={recent && { at: recent.lastCollectedAt, now: recent.now }} />
       </header>
       <main>
         <Lead recent={recent} />

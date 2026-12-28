@@ -1,0 +1,241 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { AwsStatus } from "@/lib/aws";
+import type { CollectResult } from "@/lib/collect";
+import { ask } from "./aws-login";
+import styles from "./aws-status.module.css";
+
+const MINUTE = 60_000;
+/** 자동 수집은 매시 0분, 10분, 20분…에 한다. 한 번만 하게 하는 것은 데이터베이스다. */
+const SLOT = 10 * MINUTE;
+/** 여러 PC가 한꺼번에 묻지 않게 이 안에서 조금씩 늦춘다. */
+const SPREAD = 20_000;
+/** 이보다 늦었으면(숨겨진 탭, 절전) 지난 것을 메우지 않고 다음 때를 기다린다. */
+const LATE = MINUTE;
+/** 상태를 확인하지 못했을 때 다시 확인하기까지의 간격. 다 쓰면 탭을 다시 볼 때까지 멈춘다. */
+const RECHECK = [0.5, 1, 2, 5, 10].map((n) => n * MINUTE);
+
+type Result = Exclude<CollectResult, { pending: true }> | { error: "lost" };
+
+const SKIPPED = {
+  running: "다른 사람이 수집하고 있습니다.",
+  recent: "방금 수집해서 다시 하지 않았습니다.",
+};
+const ERROR = {
+  setup: "수집 설정이 필요합니다.",
+  aws: "AWS 로그인이 풀려 수집하지 못했습니다.",
+  unreachable: "AWS에 연결하지 못해 수집하지 못했습니다.",
+  denied: "이 AWS 로그인에는 수집할 권한이 없습니다.",
+  config: "수집 설정이 AWS와 맞지 않습니다.",
+  save: "수집한 기록을 저장하지 못했습니다.",
+  unfinished: "기록은 저장했지만 수집을 마쳤다고 남기지 못했습니다.",
+  timeout: "수집이 너무 오래 걸려 멈췄습니다.",
+  changed: "그사이 AWS 연결이 바뀌어 수집하지 않았습니다.",
+  cancelled: "AWS 연결이 바뀌어 수집을 멈췄습니다.",
+  failed: "수집하지 못했습니다.",
+  lost: "batchman이 답하지 않습니다.",
+};
+const count = (n: number) => n.toLocaleString("ko-KR");
+
+function describe(result: Result) {
+  if ("error" in result) return ERROR[result.error];
+  if ("skipped" in result) return SKIPPED[result.skipped];
+  return [
+    `실행 ${count(result.saved)}건 확인`,
+    result.restored > 0 && `로그에서 ${count(result.restored)}건 확인`,
+    result.unread > 0 && `결과 모름 ${count(result.unread)}건`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function ago(at: number | null, now: number) {
+  if (at === null) return "수집한 적 없음";
+  const minutes = Math.floor((now - at) / MINUTE);
+  if (minutes < 1) return "방금 수집";
+  if (minutes < 60) return `${minutes}분 전 수집`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}시간 전 수집` : `${Math.floor(hours / 24)}일 전 수집`;
+}
+
+/** `ms`만큼 쉰다. `signal`이 끝나면 타이머를 지우고 바로 돌아온다. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done) => {
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+  });
+
+const spread = () => Math.random() * SPREAD;
+const nextSlot = (now: number) => (Math.floor(now / SLOT) + 1) * SLOT + spread();
+
+type Props = {
+  state: AwsStatus["state"];
+  /** 화면에 보이는 AWS 로그인. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
+  login: Pick<AwsStatus, "method" | "name" | "id">;
+  /** 수집하기 전에 할 일. `missingSetup()`의 값이다. */
+  missing: string[] | "sql" | "closed" | null;
+  /** 화면을 만들 때 이 PC에서 이미 돌고 있던 수집의 `job`. */
+  collecting: string | null;
+  /** 마지막 수집 시각과 기준 시각. 실행 기록을 조회하지 못했으면 null. */
+  collected: { at: number | null; now: number } | null;
+};
+
+export function Collect({ state, login, missing, collecting, collected }: Props) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(collecting !== null);
+  const [result, setResult] = useState<Result>();
+  const [clock, setClock] = useState(0);
+  /** `busy`는 다시 그려야 바뀌므로 겹쳐 부르는 것은 이 값으로 막는다. */
+  const running = useRef(false);
+  /** 기다리는 수집. 컴포넌트가 사라졌다 다시 생기면 이어서 묻는다. */
+  const job = useRef(collecting);
+  const mounted = useRef<AbortController>(undefined);
+  /** 다음에 자동으로 수집할 시각. 아직 정하지 않았으면 0. */
+  const due = useRef(0);
+  const recheck = useRef({ tries: 0, at: 0 });
+
+  const connected = state === "connected";
+  const unsure = state === "failed" || !collected;
+
+  /** `auto`이면 건너뛴 이유를 보이지 않는다. 사용자가 누르지 않았기 때문이다. */
+  async function follow(body: object, auto: boolean) {
+    const signal = mounted.current?.signal;
+    if (running.current || !signal) return;
+    running.current = true;
+    setBusy(true);
+    let answer = await ask<CollectResult>(body);
+    while (!signal.aborted && "pending" in answer) {
+      job.current = answer.job;
+      await pause(2_000, signal);
+      if (!signal.aborted) answer = await ask<CollectResult>({ action: "collected", job: answer.job });
+    }
+    if (signal.aborted || "pending" in answer) return;
+    const settled = answer;
+
+    running.current = false;
+    job.current = null;
+    // 다른 PC가 하는 중이거나 이 PC의 시계가 빨라 일찍 물었다.
+    if (auto && "skipped" in settled) due.current = Date.now() + settled.retryIn * 1000 + spread();
+    const error = "error" in settled ? settled.error : null;
+    // 새 숫자가 올 때까지 "수집 중..."으로 두고 함께 바꾼다.
+    startTransition(() => {
+      setBusy(false);
+      setClock(Date.now());
+      setResult(auto && "skipped" in settled ? undefined : settled);
+      // 실패해도 일부는 저장됐거나 AWS 로그인이 바뀌었을 수 있어 화면을 새로 받는다.
+      // 다른 사람이 수집하는 중이어도 이 PC의 원인 분석은 시작됐을 수 있다.
+      if (error !== "lost") router.refresh();
+    });
+  }
+  const start = (auto: boolean) => follow({ action: "collect", auto, login }, auto);
+
+  /** 연결을 끊은 것이 아니라 확인하지 못한 것이면 정해 둔 횟수만 화면을 새로 받는다. */
+  function checkAgain(now: number) {
+    const { tries, at } = recheck.current;
+    if (tries >= RECHECK.length) return MINUTE;
+    if (!at) recheck.current.at = now + RECHECK[tries];
+    else if (now >= at) {
+      recheck.current = { tries: tries + 1, at: now + (RECHECK[tries + 1] ?? 0) };
+      startTransition(() => router.refresh());
+    }
+    return recheck.current.at - now;
+  }
+
+  /** 지금 할 일을 하고, 다음에 확인할 때까지의 시간을 돌려준다. */
+  const tick = useEffectEvent(() => {
+    const now = Date.now();
+    if (document.hidden || running.current) return MINUTE;
+    if (unsure) return checkAgain(now);
+    recheck.current = { tries: 0, at: 0 };
+    if (!connected || missing) {
+      due.current = 0;
+      return MINUTE;
+    }
+    if (!due.current || now > due.current + LATE) due.current = nextSlot(now);
+    if (now < due.current) return due.current - now;
+    due.current = nextSlot(now);
+    void start(true);
+    return MINUTE;
+  });
+
+  useEffect(() => {
+    const life = new AbortController();
+    mounted.current = life;
+    running.current = false;
+    const resume = setTimeout(() => {
+      if (job.current) void follow({ action: "collected", job: job.current }, false);
+      else setBusy(false);
+    });
+    return () => {
+      clearTimeout(resume);
+      life.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 나타나고 사라질 때만 한다.
+  }, []);
+
+  const ready = connected && !missing;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      clearTimeout(timer);
+      setClock(Date.now());
+      timer = setTimeout(wake, Math.min(MINUTE, Math.max(1, tick())));
+    };
+    const show = () => {
+      if (document.hidden) return;
+      if (recheck.current.tries >= RECHECK.length) recheck.current = { tries: 0, at: 0 };
+      wake();
+    };
+    // 화면을 그린 뒤에 확인한다. `next dev`가 effect를 두 번 돌려도 한 번만 부른다.
+    timer = setTimeout(wake);
+    document.addEventListener("visibilitychange", show);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", show);
+    };
+  }, [ready, unsure, busy]);
+
+  // 조회에 실패했다는 것은 제목이 알린다. 위의 타이머만 남겨 다시 확인한다.
+  if (!collected) return null;
+  return (
+    <div className={styles.collect} aria-live="off">
+      {result && !busy && (
+        <p role="status" className={"error" in result ? styles.error : undefined}>
+          {describe(result)}
+        </p>
+      )}
+      <p>{ago(collected.at, Math.max(clock, collected.now))}</p>
+      {connected &&
+        (missing ? (
+          <details className={styles.help}>
+            <summary>
+              <u>수집 설정이 필요합니다</u>
+            </summary>
+            <div>
+              {missing === "sql" ? (
+                <>
+                  <p>Supabase의 SQL Editor에서 이 파일을 실행한 뒤 새로고침하세요.</p>
+                  <code>supabase/migrations/20261224052000_app_collect.sql</code>
+                </>
+              ) : missing === "closed" ? (
+                <p>이 환경은 앱에서 수집하도록 열려 있지 않습니다. 관리자에게 알려 주세요.</p>
+              ) : (
+                <>
+                  <p>.env.local에 이 값을 넣고 batchman을 다시 켜세요.</p>
+                  {missing.map((name) => (
+                    <code key={name}>{name}</code>
+                  ))}
+                </>
+              )}
+            </div>
+          </details>
+        ) : (
+          <button className="btn line" type="button" disabled={busy} onClick={() => start(false)}>
+            {busy ? "수집 중..." : "지금 수집"}
+          </button>
+        ))}
+    </div>
+  );
+}

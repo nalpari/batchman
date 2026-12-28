@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { POST } from "./route";
 
-const { guard, login } = vi.hoisted(() => ({
+const { guard, login, collect, analyze } = vi.hoisted(() => ({
   guard: { local: true, user: {} as object | null },
   login: {
     startSso: vi.fn(() => ({ pending: true })),
@@ -12,10 +12,17 @@ const { guard, login } = vi.hoisted(() => ({
     forgetKey: vi.fn(async () => ({ ok: true })),
     leftKey: vi.fn(async () => ({ tag: null })),
   },
+  collect: {
+    startCollect: vi.fn(async () => ({ pending: true })),
+    collectProgress: vi.fn(() => ({ pending: true })),
+  },
+  analyze: { analyzeProgress: vi.fn(() => ({ running: false, done: 0 })) },
 }));
 vi.mock("@/lib/local", () => ({ isLocalRequest: async () => guard.local }));
 vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => guard.user }));
 vi.mock("@/lib/aws-login", () => login);
+vi.mock("@/lib/collect", () => collect);
+vi.mock("@/lib/analyze", () => analyze);
 vi.mock("@/lib/aws-choice", () => ({ ssoProfiles: async () => ["sample-sso"] }));
 
 beforeEach(() => {
@@ -32,7 +39,7 @@ const send = (body: unknown, origin: string | null = SITE) =>
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
-const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget"];
+const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed"];
 
 test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action) => {
   const closed = async (origin?: string | null) => {
@@ -47,7 +54,7 @@ test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action)
   guard.user = {};
   // 다른 사이트, 같은 PC의 다른 포트, 스킴만 다른 출처, 출처를 숨긴 요청
   for (const origin of ["https://evil.example", "http://localhost:4000", "https://localhost:3000", "null", "", null]) await closed(origin);
-  for (const call of Object.values(login)) expect(call).not.toHaveBeenCalled();
+  for (const call of Object.values({ ...login, ...collect, ...analyze })) expect(call).not.toHaveBeenCalled();
 
   expect((await send({ action })).status).toBe(200);
 });
@@ -63,6 +70,11 @@ test("받은 값을 넘긴다", async () => {
   expect(login.disconnect).toHaveBeenCalledWith(expect.objectContaining(seen));
   await send({ action: "forget", ...seen });
   expect(login.forgetKey).toHaveBeenCalledWith(expect.objectContaining(seen));
+  await send({ action: "collect", login: seen });
+  await send({ action: "collect", auto: true });
+  expect(collect.startCollect.mock.calls).toEqual([[false, seen], [true, {}]]);
+  await send({ action: "collected", job: "j" });
+  expect(collect.collectProgress).toHaveBeenCalledWith("j");
 });
 
 test.each(["", "{", "null", "[]", '{"action":"toString"}'])("모르는 요청 %j은 거절한다", async (body) => {

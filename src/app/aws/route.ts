@@ -1,6 +1,8 @@
 import { getAllowedUser } from "@/lib/auth";
+import { analyzeProgress } from "@/lib/analyze";
 import { ssoProfiles } from "@/lib/aws-choice";
 import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "@/lib/aws-login";
+import { collectProgress, startCollect } from "@/lib/collect";
 import { isLocalRequest } from "@/lib/local";
 
 /** 브라우저는 POST에 언제나 Origin을 붙인다. 포트가 다른 같은 PC의 사이트도 막는다. */
@@ -9,7 +11,7 @@ function isFromThisSite({ headers, url }: Request) {
 }
 
 /**
- * AWS 로그인 동작은 모두 여기로만 들어온다.
+ * AWS 로그인과 수집 동작은 모두 여기로만 들어온다.
  * 서버 액션으로 만들지 않는다. `next dev`가 서버 액션의 인자를 터미널에 찍어 비밀 키가 남는다.
  */
 export async function POST(request: Request) {
@@ -34,6 +36,12 @@ export async function POST(request: Request) {
       return Response.json(await leftKey());
     case "forget":
       return Response.json(await forgetKey(body));
+    case "collect":
+      return Response.json(await startCollect(body.auto === true, body.login ?? {}));
+    case "collected":
+      return Response.json(collectProgress(body.job));
+    case "analyzed":
+      return Response.json(analyzeProgress());
   }
   return new Response(null, { status: 400 });
 }

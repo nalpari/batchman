@@ -30,7 +30,7 @@ type Failure = { error: keyof typeof ERROR };
 /** 서버가 가장 오래 걸리는 Key 확인(8초)보다 넉넉하게 기다린다. SSO 로그인은 나눠 물으므로 걸리지 않는다. */
 const ASK_TIMEOUT = 30_000;
 
-async function ask<T = AwsLoginResult>(body: object): Promise<T | Failure> {
+export async function ask<T = AwsLoginResult>(body: object): Promise<T | { error: "lost" }> {
   try {
     const response = await fetch("/aws", {
       method: "POST",
@@ -93,7 +93,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
   /** 무엇을 지우는지 확인받도록 저장소에 남은 키를 먼저 물어본다. */
   async function openLeft() {
     setSending(true);
-    const result = await ask<{ tag: string | null; last4?: string }>({ action: "left" });
+    const result = await ask<{ tag: string | null; last4?: string } | { error: "key-left" }>({ action: "left" });
     setSending(false);
     if ("error" in result) return setError(result.error);
     setLeft(result);

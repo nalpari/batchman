@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { checkAws, currentLogin } from "./aws";
+import { checkAws, isSeen, type SeenLogin } from "./aws";
 import {
   type AwsChoice,
   type AwsKey,
@@ -12,6 +12,7 @@ import {
   storedKey,
   writeChoice,
 } from "./aws-choice";
+import { cancelCollect } from "./collect";
 
 /** 브라우저로 나가는 값. `aws`의 출력이나 오류 원문을 넣지 않는다. */
 export type AwsLoginResult =
@@ -62,6 +63,12 @@ async function exclusive(job: () => Promise<AwsLoginResult>): Promise<AwsLoginRe
   }
 }
 
+/** 연결을 끊거나 다른 로그인으로 바꾼다. 전의 로그인으로 하던 수집은 바로 멈춘다. */
+function switchTo(choice: AwsChoice) {
+  writeChoice(choice);
+  cancelCollect();
+}
+
 /** 출력은 받지 않고 버린다. 주소와 코드, 계정 정보가 들어 있을 수 있다. */
 function runSsoLogin(profile: string, sso: NonNullable<Work["sso"]>) {
   return new Promise<AwsLoginResult>((resolve) => {
@@ -102,15 +109,15 @@ async function leaveKey(
   } catch {
     if (before?.method === "key") return { error: "key-left" };
     // 키가 있는지 모른다. SSO만 쓰는 사람을 막지 않는다.
-    writeChoice(left);
+    switchTo(left);
     return { ok: true };
   }
   if (!stored) {
-    writeChoice(next);
+    switchTo(next);
     return { ok: true };
   }
   // 어디서 멈춰도 남은 키를 잊지 않도록 지우기 전에 먼저 적는다.
-  writeChoice(left);
+  switchTo(left);
   if (!isChosen(stored, before)) return { ok: true };
   try {
     await deleteKey();
@@ -166,7 +173,7 @@ export function loginWithKey(accessKeyId: unknown, secret: unknown, check = chec
     // 먼저 적는다. 중간에 멈춰도 저장된 키와 `id`가 달라 연결 안 됨으로 보인다.
     const before = readChoice();
     const id = randomUUID();
-    writeChoice({ id, method: "key", last4: key.accessKeyId.slice(-4) });
+    switchTo({ id, method: "key", last4: key.accessKeyId.slice(-4) });
     try {
       await saveKey(id, key);
     } catch (error) {
@@ -177,13 +184,8 @@ export function loginWithKey(accessKeyId: unknown, secret: unknown, check = chec
   });
 }
 
-/** 화면에서 확인한 연결. 브라우저가 `AwsStatus`와 `leftKey()`에서 받은 값을 그대로 돌려보낸다. */
-type Seen = { method?: unknown; name?: unknown; id?: unknown; tag?: unknown };
-
-function isSeen({ method, name, id }: Seen, choice: AwsChoice | null) {
-  const now = currentLogin(choice);
-  return method === now.method && name === now.name && id === now.id;
-}
+/** 화면에서 확인한 연결. `tag`는 `leftKey()`에서 받은 값이다. */
+type Seen = SeenLogin & { tag?: unknown };
 
 /** 저장된 키가 선택한 그 키인지. 쓸 때(`savedKey`)와 같은 조건이다. */
 const isChosen = (stored: { id?: string; last4?: string }, choice: AwsChoice | null) =>
@@ -203,7 +205,7 @@ export function disconnect(seen: Seen) {
       if (stored === undefined) return { error: "key-left" };
       if (stored && !isChosen(stored, choice)) {
         // 키를 바꾸다 멈춘 것이다. 저장된 키는 이미 끊은 것일 수 있어 다시 쓰지 않고, 남은 키로 확인받아 지운다.
-        writeChoice({ ...next, keyLeft: true });
+        switchTo({ ...next, keyLeft: true });
         return { error: "changed" };
       }
     }
