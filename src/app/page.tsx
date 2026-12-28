@@ -1,8 +1,13 @@
 import { redirect } from "next/navigation";
+import { getFailures, isUnfinished } from "@/lib/analyses";
+import { analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
+import { isLocalRequest } from "@/lib/local";
 import { ENV, getRecentRuns } from "@/lib/runs";
+import { AnalysisWatch } from "./analysis-watch";
 import { AwsConnection } from "./aws-status";
 import { Brand } from "./brand";
+import { Failures } from "./failures";
 import { Lead } from "./lead";
 import { Night } from "./night";
 
@@ -14,6 +19,8 @@ export default async function Home() {
   if (!user) redirect("/auth/denied");
 
   const recent = await getRecentRuns(ENV);
+  const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
+  const failures = recent && (await getFailures(ENV, recent.now));
 
   return (
     <div className="wrap">
@@ -27,6 +34,10 @@ export default async function Home() {
         <Lead recent={recent} />
         {recent && (
           <Night rows={recent.rows} now={recent.now} lastCollectedAt={recent.lastCollectedAt} />
+        )}
+        {recent && <Failures failures={failures} />}
+        {(await isLocalRequest()) && (
+          <AnalysisWatch {...progress} unfinished={failures?.items.filter((item) => isUnfinished(item.analysis)).map(({ id }) => id).join() ?? ""} />
         )}
         {/* 계정 메뉴가 들어오기 전의 임시 자리. */}
         <section className="py-10">
