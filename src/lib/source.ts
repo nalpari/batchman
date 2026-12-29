@@ -48,7 +48,7 @@ function framesOf(events: LogEvent[]) {
 }
 
 /** 소스에서 찾는 비밀의 이름. 로그보다 넓게 보고, 암호화 키의 이름도 넣는다. */
-const NAME = `${SECRET}|[_-]key(?![a-z])|(?:aes|des|rsa|enc|encrypt(?:ion)?|decrypt(?:ion)?|crypto?|cipher|hmac|hash|sign(?:ing)?|master|shared|service|auth|jwt|licen[sc]e)[_-]?key|pw(?![a-z])`;
+const NAME = `${SECRET}|[_-]key(?![a-z])|(?:aes|des|rsa|enc|encrypt(?:ion)?|decrypt(?:ion)?|crypto?|cipher|hmac|hash|sign(?:ing)?|master|shared|service|auth|jwt|licen[sc]e)[._-]?key|(?:api|access|private|payment|pay|client|secret)\\.(?:key|secret)|pw(?![a-z])`;
 const KEYS = new RegExp(NAME, "i");
 const SHAPES = /\beyJ[\w-]{4,}[\w.-]*|\b(?:AKIA|ASIA)[A-Z0-9]{8,}|\b(?:sk|pk|rk|ck|gh[a-z]|github_pat|xox[a-z])[-_][\w-]{8,}|\b(?:Bearer|Basic)\s+[^\s"']+/g;
 const shapes = (text: string) => text.replace(/(:\/\/[^\s/:@"']*:)[^\s/@"']+(?=@)/g, "$1***").replace(SHAPES, "***");
@@ -111,6 +111,8 @@ export function maskSource(lines: string[]) {
 
     const only = /^\s*(?:$|\/\/|\/\*|\*)/.test(line);
     let seen = named;
+    // `"값".equals(password)`, `@Value("값") String password`처럼 이름이 값보다 뒤에 오기도 한다.
+    const ahead = KEYS.test(line.slice(at).replace(TOKEN, ""));
     // 비밀의 이름을 적은 주석 다음 줄에 낱말 하나만 있으면 값일 수 있다.
     if (only && named && /^[\s/*]+[\x21-\x7e]{4,}[\s*/]*$/.test(line)) unsure = true;
     const code = (text: string) => {
@@ -146,8 +148,8 @@ export function maskSource(lines: string[]) {
         // 빈 글과 설정의 이름은 값이 아니다.
         if (value === "" || /^\$\{[\w.-]+\}$/.test(value)) out += text;
         else if (seen || isKey(value)) out += `${quote}***${quote}`;
-        else if (!hasValue(value)) out += text;
-        else out += quote + (PAIR.test(value) ? value.replace(PAIR, "$1***") : "***") + quote;
+        else if (hasValue(value)) out += quote + (PAIR.test(value) ? value.replace(PAIR, "$1***") : "***") + quote;
+        else out += ahead ? `${quote}***${quote}` : text;
       }
       seen ||= KEYS.test(text);
     }
@@ -156,8 +158,10 @@ export function maskSource(lines: string[]) {
     // 주석만 있는 줄은 앞줄이 이어지는지를 바꾸지 않는다.
     if (only) named = seen;
     else {
-      named = !/[;{}]\s*$/.test(line) && ((open && named) || KEYS.test(line));
-      open = /[=+(,:]\s*$/.test(line);
+      // `String[] API_KEYS = {`는 다음 줄들이 값이다.
+      const list = /[=\]]\s*\{\s*$/.test(line);
+      named = (list || !/[;{}]\s*$/.test(line)) && ((open && named) || KEYS.test(line));
+      open = list || /[=+(,:]\s*$/.test(line);
     }
     return unsure ? DROPPED : out;
   }

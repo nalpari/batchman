@@ -239,6 +239,18 @@ test("비밀 값이 다음 줄에 있어도 가린다", () => {
 });
 
 test.each([
+  [['if ("hunter2".equals(password)) return true;'], ['if ("***".equals(password)) return true;']],
+  [['@Value("hunter2") private String password;'], ['@Value("***") private String password;']],
+  [["String[] API_KEYS = {", '    "hunter2",', '    "hunter3"', "};", 'String name = "sample";'], ["String[] API_KEYS = {", '    "***",', '    "***"', "};", 'String name = "sample";']],
+  [["String[] apiKeys = new String[] {", '    "hunter2",', "};"], ["String[] apiKeys = new String[] {", '    "***",', "};"]],
+  [['@Value("${api.key:Zq9x8w7v6u5t}") String apiKey;'], ['@Value("${api.key:***") String apiKey;']],
+  [['String k = props.getProperty("api.key", "hunter2");'], ['String k = props.getProperty("api.key", "***");']],
+  [['String k = env.getProperty("client.secret", "hunter2");'], ['String k = env.getProperty("client.secret", "***");']],
+])("값이 이름보다 앞이거나, 여러 줄 배열이거나, 이름을 점으로 이어도 가린다: %j", (lines, masked) => {
+  expect(maskSource(lines)).toEqual(masked);
+});
+
+test.each([
   "String password = config.getPassword();",
   'String name = "sample_order";',
   '@Value("${db.password}") String dbPassword;',
@@ -297,6 +309,8 @@ test.each([
   "char quote = '\"';",
   'String url = "https://host.example/v1";',
   "int max = 100;",
+  'String label = entry.key + "sample";',
+  'if (password == null) {',
 ])("비밀 값이 없는 줄은 그대로 둔다: %s", (line) => {
   expect(maskSource([line])).toEqual([line]);
 });
