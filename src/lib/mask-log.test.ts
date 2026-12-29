@@ -215,7 +215,35 @@ test.each([
   ["payKey=ab-cd, status=500", "payKey=***, status=500"],
   ["token=abc%3D%3Dx, status=500", "***, status=500"],
   ["sent password%3Dabcdef%26a%3Db", "sent ***"],
+  ["password is hunter2", "password is ***"],
+  ["secret was abcdef", "secret was ***"],
+  ["password not hunter2longer", "password not ***"],
+  ["password mismatch: expected hunter2", "password mismatch: expected ***"],
+  ["password changed to abcdef123", "password *** to ***"],
+  ["password invalid secret summer", "password invalid secret ***"],
+  ["api.key=abcdef123456", "api.key=***"],
+  ["session.id=abcdef123456", "session.id=***"],
 ])("비밀 값은 길이도 모양도 알리지 않는다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["password is invalid", "password is invalid"],
+  ["token expired at 2026-12-28 10:00:00", "token expired at 2026-12-28 10:00:00"],
+  ["password must be at least 8 characters", "password must be at least 8 characters"],
+  ["token invalid: 401 Unauthorized", "token invalid: 401 Unauthorized"],
+  ["password is invalid, userId=abc123", "password is invalid, userId=******"],
+])("비밀 라벨 뒤의 정해진 문구는 남긴다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["memo=확인…요망", "memo=**…**"],
+  ["memo=㈜가나", "memo=***"],
+  [`memo=${"가…".repeat(15)}`, "memo=********************…(30자)"],
+  ["ｐａｓｓｗｏｒｄ＝ｈｕｎｔｅｒ２", "password=***"],
+  ["메일 발송 실패: 홍길동@example.com", "메일 발송 실패: ***@*******.***"],
+])("가린 글자 수는 원래 글자 수와 같다: %s", (line, expected) => {
   expect(maskLine(line)).toBe(expected);
 });
 

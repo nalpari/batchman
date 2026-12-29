@@ -207,3 +207,12 @@ test("한 이벤트에 여러 줄이 있거나 형식이 달라도 읽고, 제�
   ]);
   expect(trim([]).lines).toEqual([]);
 });
+
+test("여러 줄에 걸친 Failing row는 닫는 괄호가 나오는 줄까지 뺀다", () => {
+  const { text } = trim([
+    "ERROR: null value in column\n  Detail: Failing row contains (1, 문 앞에 두세요\n홍길동 부재 시\n경비실에 맡겨 주세요, null).\n다음 줄",
+  ]);
+  expect(text).not.toMatch(/홍길동|경비실/);
+  expect(text).toContain("(값 2줄 생략)");
+  expect(text).toContain("다음 줄");
+});

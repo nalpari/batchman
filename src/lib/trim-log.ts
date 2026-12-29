@@ -89,6 +89,11 @@ type Block = { kind: string; end: (line: string) => number | null; body?: { entr
 
 function openBlock(line: string, message: string): Omit<Block, "body"> | null {
   if (/-----BEGIN(?!.*-----END)/.test(line)) return { kind: "값", end: (next) => (/-----END/.test(next) ? next.length : -1) };
+  // PostgreSQL이 찍는 행은 값에 줄바꿈이 있으면 여러 줄이다. 닫는 괄호로 끝나는 줄까지가 행이다.
+  const ROW_END = /\)\.?\s*$/;
+  if (/Failing row contains\s*\(/i.test(message) && !ROW_END.test(message)) {
+    return { kind: "값", end: (next) => (DIAGNOSTIC.test(next) ? null : ROW_END.test(next) ? next.length : -1) };
+  }
   const label = endsWithLabel(message.slice(-200));
   if (label) {
     // 바로 다음 줄은 어떤 글자든 값이다. 비밀 값은 그 뒤에도 이어질 수 있다.

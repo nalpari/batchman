@@ -36,7 +36,7 @@ const phone = (value: string) => {
 
 /** 비밀 값의 이름. `source.ts`도 쓴다. */
 export const SECRET =
-  "pass(?:word|wd|phrase)?|pwd|secret(?:[_-]?key)?|token|credentials?|authorization|cookie|session[_-]?id|signature|(?:api|access|private|payment|pay|client)[_-]?(?:key|secret)|비밀번호|암호|토큰|인증\\s?(?:키|번호)|결제\\s?키|서명";
+  "pass(?:word|wd|phrase)?|pwd|secret(?:[_.-]?key)?|token|credentials?|authorization|cookie|session[_.-]?id|signature|(?:api|access|private|payment|pay|client)[_.-]?(?:key|secret)|비밀번호|암호|토큰|인증\\s?(?:키|번호)|결제\\s?키|서명";
 /** 비밀 라벨 뒤에 와도 되는 낱말. "token expired"처럼 정해진 문구다. */
 const SECRET_WORD =
   /^(?:is|was|has|not|no|expired?|invalid|missing|mismatch(?:ed)?|required|must|cannot|does|did|failed|failure|error|type|validation|encoder|manager|provider|and|or|for|from|in|at|of|to|store|null)$/i;
@@ -148,7 +148,9 @@ export function maskLine(line: string, more = 0) {
   let text = line
     .slice(0, MAX_LINE)
     .replace(/[\ue000-\uf8ff]/g, "")
-    .normalize("NFKC")
+    .normalize("NFC")
+    // 전각 글자처럼 한 글자로 바뀌는 것만 바꾼다. `…`→`...`처럼 늘어나는 글자는 두어 가린 글자 수가 원래와 같게 한다.
+    .replace(/[^\x00-\x7f가-힣]/gu, (letter) => (letter.normalize("NFKC").length === 1 ? letter.normalize("NFKC") : letter))
     .replace(/\p{Cf}/gu, "")
     .slice(0, MAX_LINE);
   if (cut) text += CUT;
@@ -166,8 +168,12 @@ export function maskLine(line: string, more = 0) {
       (all, label, value) => (/^null\s*[)\]}.]*$/.test(value) ? all : label + secret()),
     )
     .replace(
-      new RegExp(String.raw`((?:${SECRET})${PARTICLE}\s*)(\[[^\]]*\]?|\([^)]*\)?|"[^"]*"?|'[^']*'?|(?<=\s)[!-~]+)`, "gi"),
-      (all, label, value) => (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? all : label + secret()),
+      new RegExp(String.raw`((?:${SECRET})${PARTICLE}\s*)(\[[^\]]*\]?|\([^)]*\)?|"[^"]*"?|'[^']*'?|(?<=\s)[!-~]+)((?:[ \t]+(?!${SECRET})[!-<>-~]+)*)`, "gi"),
+      // "password is hunter2"처럼 문구 뒤에 값이 오기도 한다. 뒤의 규칙이 글자마다 가릴 낱말은 여기서 길이까지 숨긴다.
+      (_, label, value, rest: string) =>
+        label +
+        (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? value : secret()) +
+        rest.replace(/[!-~]+/g, (word, at: number) => (isPhrase(word, label + value + rest.slice(0, at), rest.slice(at + word.length)) ? word : secret())),
     );
 
   // 2. 요청과 응답 본문. 시작한 곳부터 줄 끝까지 모두 뺀다.
@@ -181,7 +187,7 @@ export function maskLine(line: string, more = 0) {
   text = text
     .replace(/arn:aws[\w-]*:[^\s"'`,;()[\]]+/gi, hide)
     .replace(/\b(?:jdbc:[^\s,)\]"']+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'<>,)\]]+)/gi, hide)
-    .replace(/(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g, hide)
+    .replace(/(?<![\w가-힣.+%-])[\w가-힣.+%-]+@[\w-]+(?:\.[\w-]+)+/g, hide)
     .replace(/(?<![\w.$-])(?:[\w.-]+\/)?\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.])/g, hide)
     .replace(/(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}(?![\w:])/gi, hide)
     .replace(/(UnknownHostException:\s*)([^\s:]+)/g, (_, label, value) => label + hide(value))
@@ -260,6 +266,12 @@ export function maskLine(line: string, more = 0) {
   const masked = restore(text);
   return cut ? `${masked} …(뒷부분 생략)` : masked;
 }
+
+/** 비밀 라벨 뒤에 이어진 낱말이 뒤의 규칙도 남길 문구인지. */
+const isPhrase = (word: string, before: string, after: string) => {
+  const bare = word.replace(/^[("'[]+|[)\]"',.:;!?]+$/g, "");
+  return !bare || IS_TIME.test(bare) || /^\d\d:\d\d/.test(bare) || token(bare, before, after, { put: (text) => text, hide: () => "" }) === bare;
+};
 
 /** 따옴표 안이 값이 아니라 코드인지. 자바의 NPE 메시지와 "limit of '10'"이 이렇다. */
 const isCode = (body: string, before: string) =>
