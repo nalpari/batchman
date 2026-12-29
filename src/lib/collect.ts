@@ -49,23 +49,31 @@ type Settled =
   | { skipped: "running" | "recent"; retryIn: number }
   | { error: Reason };
 
-/** 브라우저로 나가는 값. 로그 내용, 계정 정보, 오류 원문을 넣지 않는다. `job`으로 진행을 묻는다. */
-export type CollectResult = { envs: { env: Env["key"]; result: Settled }[] } | { error: Reason } | { pending: true; job: string };
-type Done = Exclude<CollectResult, { pending: true }>;
+type EnvResult = { env: Env["key"]; result: Settled };
+
+/**
+ * 브라우저로 나가는 값. 로그 내용, 계정 정보, 오류 원문을 넣지 않는다. `job`으로 진행을 묻는다.
+ * 진행을 물으면 먼저 끝난 환경의 결과(`done`)와 아직 도는 환경(`running`)도 준다.
+ */
+export type CollectResult = { envs: EnvResult[] } | { error: Reason } | { pending: true; job: string; done?: EnvResult[]; running?: Env["key"][] };
 
 /** 시작한 지 10분이 지나면 `start_collection()`이 다른 사람에게 넘긴다. 그 전에 스스로 멈춘다. */
 const LIMIT = 9 * 60_000;
 /** 토큰을 받거나 Supabase의 함수를 부르는 한 번의 제한 시간. 화면은 시작 요청의 답을 30초까지 기다린다. */
 const CALL_LIMIT = 15_000;
 
-type Job = { id: string; cancel: AbortController; done: Promise<void>; result?: Done };
-/** `settled`는 마지막으로 끝난 수집의 결과. */
-type Work = { running?: Job; jobs: Map<string, Job>; last?: Promise<void>; settled?: Done };
+/** 환경 하나의 수집. `signal`이 끝났으면 전의 로그인으로 한 것이다. */
+type Run = { env: Env["key"]; signal: AbortSignal; done: Promise<void>; result?: Settled };
+/** 수집 요청 하나. 이미 돌던 환경은 앞 요청의 `Run`을 함께 기다린다. `error`는 요청이 통째로 실패한 이유. */
+type Job = { id: string; runs: Run[]; error?: Reason };
+/** `runs`는 환경마다 마지막 수집, `cancel`은 지금 로그인으로 하는 수집을 모두 멈춘다. */
+type Work = { runs: Map<Env["key"], Run>; jobs: Map<string, Job>; cancel: AbortController };
 declare global {
   // `aws-login.ts`의 `batchmanAwsWork`와 같은 이유로 전역에 둔다.
   var batchmanCollect: Work | undefined;
 }
-const work = (): Work => (globalThis.batchmanCollect ??= { jobs: new Map() });
+const work = (): Work => (globalThis.batchmanCollect ??= { runs: new Map(), jobs: new Map(), cancel: new AbortController() });
+const isRunning = (run?: Run) => !!run && !run.result && !run.signal.aborted;
 
 /** 테이블, 열, 함수가 없다는 PostgREST와 Postgres의 코드. SQL을 아직 실행하지 않았거나 예전 것을 실행한 것이다. */
 const NO_SQL = /^(PGRST202|PGRST204|PGRST205|42P01|42703|42883)$/;
@@ -205,7 +213,7 @@ async function collectAndAnalyze(env: Env, { source, otherAccount }: Login, toke
 }
 
 /**
- * 설정한 환경을 모두 수집한다. 나란히 돌아 환경이 늘어도 걸리는 시간은 가장 느린 환경만큼이다.
+ * 설정한 환경을 모두 수집한다. 아직 도는 환경은 겹쳐 시작하지 않고 하던 것을 함께 기다린다.
  * 첫 수집은 몇 분 걸릴 수 있어 기다리지 않고 바로 답한다. 결과는 `collectProgress()`로 묻는다.
  * `seen`은 화면에서 본 AWS 로그인이다. 그사이 바뀌었으면 시작하지 않는다.
  */
@@ -220,39 +228,37 @@ export async function startCollect(auto: boolean, seen: SeenLogin): Promise<Coll
     return { error: "aws" }; // 무엇을 골랐는지 모른다.
   }
   if (!isSeen(seen, choice)) return { error: "changed" };
-  if (!currentLogin(choice).name) return { error: "aws" };
   const logins = targets.map((env) => ({ env, login: currentLogin(choice, env) }));
+  if (logins.every(({ login }) => !login.name)) return { error: "aws" };
   // 로그인이 바뀌면 하던 수집을 멈추므로, 도는 중이면 같은 로그인으로 하는 것이다.
-  if (now.running) return { pending: true, job: now.running.id };
+  const fresh = logins.filter(({ env }) => !isRunning(now.runs.get(env.key)));
+  const current = collectingJob();
+  if (!fresh.length && current) return { pending: true, job: current };
 
-  const before = now.last;
-  const cancel = new AbortController();
+  const { signal } = now.cancel;
   const token = within(AbortSignal.timeout(CALL_LIMIT), accessToken()).catch(() => null);
-  const job: Job = { id: randomUUID(), cancel, done: Promise.resolve() };
-  job.done = (async () => {
-    try {
+  const job: Job = { id: randomUUID(), runs: [] };
+  for (const { env, login } of fresh) {
+    const before = now.runs.get(env.key)?.done;
+    const run: Run = { env: env.key, signal, done: Promise.resolve() };
+    run.done = (async () => {
       // 방금 멈춘 수집이 끝났다고 남길 때까지 기다린다. 아니면 그것 때문에 건너뛴다.
       await before;
       const user = await token;
-      if (cancel.signal.aborted) job.result = { error: "cancelled" };
-      else if (!user) job.result = { error: "save" };
+      if (signal.aborted) run.result = { error: "cancelled" };
+      else if (user) run.result = await collectAndAnalyze(env, login, user, auto, signal);
       else {
-        const envs = logins.map(async ({ env, login }) => ({ env: env.key, result: await collectAndAnalyze(env, login, user, auto, cancel.signal) }));
-        job.result = { envs: await Promise.all(envs) };
+        run.result = { error: "save" };
+        // 앞 요청의 환경이 아직 돌면 그 결과를 가리지 않는다.
+        if (fresh.length === logins.length) job.error = "save";
       }
-      if (!cancel.signal.aborted) now.settled = job.result;
-    } catch (error) {
-      console.error("수집 실패", error instanceof Error ? error.name : "");
-      job.result = { error: "failed" };
-    } finally {
-      if (now.running === job) now.running = undefined;
-    }
-  })();
-  now.running = job;
-  now.last = job.done;
+    })();
+    now.runs.set(env.key, run);
+  }
+  job.runs = logins.map(({ env }) => now.runs.get(env.key)!);
   now.jobs.set(job.id, job);
-  // 화면이 결과를 받아 갈 만큼만 남긴다.
-  for (const old of [...now.jobs.keys()].slice(0, -10)) now.jobs.delete(old);
+  // 화면이 결과를 받아 갈 만큼만 남긴다. 아직 도는 것은 화면이 묻고 있을 수 있다.
+  for (const [id, old] of [...now.jobs].slice(0, -10)) if (old.runs.every(({ result }) => result)) now.jobs.delete(id);
   // 토큰을 갱신했으면 쿠키를 이 응답에 실어야 한다.
   await token;
   return { pending: true, job: job.id };
@@ -284,24 +290,31 @@ export async function startRedo(id: unknown, key: unknown): Promise<RedoResult> 
 /** 하던 수집과 원인 분석을 멈춘다. 더 읽지도 저장하지도 않고, 바로 새 수집을 시작할 수 있다. */
 export function cancelCollect() {
   const now = work();
-  now.running?.cancel.abort();
-  now.running = undefined;
-  now.settled = undefined; // 전의 로그인으로 실패한 이유는 지난 것이다.
+  now.cancel.abort();
+  now.cancel = new AbortController();
   cancelAnalyze();
 }
 
-/** 지금 도는 수집의 `job`. */
-export const collectingJob = () => work().running?.id ?? null;
+/** 지금 도는 수집의 `job`. 마지막 요청이 도는 환경을 모두 기다린다. */
+export function collectingJob() {
+  const last = [...work().jobs.values()].at(-1);
+  return last?.runs.some(isRunning) ? last.id : null;
+}
 
-/** 마지막 수집에서 실패한 환경과 이유. */
+const resultsOf = (runs: Run[]): EnvResult[] => runs.flatMap(({ env, result }) => (result ? [{ env, result }] : []));
+
+/** 환경마다 마지막 수집이 실패했으면 그 이유. 전의 로그인으로 실패한 이유는 지난 것이라 뺀다. */
 export function collectFailures() {
-  const { settled } = work();
-  return settled && "envs" in settled ? settled.envs.flatMap(({ env, result }) => ("error" in result ? [{ env, error: result.error }] : [])) : [];
+  const runs = [...work().runs.values()].filter(({ signal }) => !signal.aborted);
+  return resultsOf(runs).flatMap(({ env, result }) => ("error" in result ? [{ env, error: result.error }] : []));
 }
 
 export function collectProgress(id: unknown): CollectResult {
   const job = work().jobs.get(String(id));
   // 서버를 다시 켜면 전의 수집은 사라진다.
   if (!job) return { error: "failed" };
-  return job.result ?? { pending: true, job: job.id };
+  const done = resultsOf(job.runs);
+  const running = job.runs.filter(({ result }) => !result).map(({ env }) => env);
+  if (running.length) return { pending: true, job: job.id, done, running };
+  return job.error ? { error: job.error } : { envs: done };
 }
