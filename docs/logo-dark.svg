@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 0 510 96" role="img" aria-label="batchman">
+  <g transform="translate(0 4) scale(3.6667)">
+    <path d="M2 7h20M2 17h20" stroke="#f0f6fc" stroke-width="4"/>
+    <path d="M13 2h5v20h-5z" fill="#e8390e"/>
+  </g>
+  <text x="120" y="70" fill="#f0f6fc" font-family="SUIT, 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-.64">batchman</text>
+</svg>

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="batchman" width="420">
+  </picture>
+</p>
+
 # batchman
 
 AWS에서 도는 배치가 잘 끝났는지 대신 봐 주고, 실패하면 AI가 왜 실패했는지 설명해 주는 프로그램입니다. 각자 PC에서 켜고, 결과는 Supabase라는 공용 저장소에 모아 팀이 같이 봅니다.
