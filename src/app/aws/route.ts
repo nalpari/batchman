@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     case "profiles":
       return Response.json({ profiles: await ssoProfiles() });
     case "sso":
-      return Response.json(await startSso(body.profile));
+      return Response.json(await startSso(body.profile, body.env));
     case "progress":
       return Response.json(ssoProgress());
     case "cancel":

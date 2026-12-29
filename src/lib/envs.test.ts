@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { accountOf, batchEnv, ENVS, envOf, findEnv, hrefFor, isConfigured, missingVars, profileOf } from "./envs";
+import { accountOf, batchEnv, ENVS, envOf, findEnv, hrefFor, isConfigured, isOwnProfile, missingVars, profileOf } from "./envs";
 
 const [QD, QA, LIVE] = ENVS;
 const NAMES = ["CLUSTER", "FAMILY", "CONTAINER", "LOG_GROUP"];
@@ -40,11 +40,15 @@ test("네 값이 모두 없으면 설정하지 않은 환경이고, 일부만 �
   expect(missingVars(QA)).toEqual(["AWS_REGION"]);
 });
 
-test("환경의 프로필이 비었거나 기본 프로필과 같으면 따로 두지 않은 것으로 본다", () => {
+test("환경에 정한 프로필은 기본 프로필과 같아도 그 환경의 것이고, 기본 프로필은 다른 환경도 쓴다", () => {
   expect(profileOf(LIVE)).toBeUndefined();
   vi.stubEnv("BATCH_LIVE_PROFILE", " sample-live ");
   expect(profileOf(LIVE)).toBe("sample-live");
+  expect(["sample-live", "sample-default", "other", undefined].map(isOwnProfile)).toEqual([true, false, false, false]);
   vi.stubEnv("BATCH_LIVE_PROFILE", "sample-default");
+  expect(profileOf(LIVE)).toBe("sample-default");
+  expect(isOwnProfile("sample-default")).toBe(false);
+  vi.stubEnv("BATCH_LIVE_PROFILE", " ");
   expect(profileOf(LIVE)).toBeUndefined();
 });
 

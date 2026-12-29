@@ -1,7 +1,7 @@
 import type { GetCallerIdentityCommandOutput } from "@aws-sdk/client-sts";
 import { getAllowedUser } from "./auth";
 import { type AwsKey, readChoice, savedKey } from "./aws-choice";
-import { accountOf, type Env, ENVS, profileOf } from "./envs";
+import { accountOf, type Env, ENVS, isOwnProfile, profileOf } from "./envs";
 import { isLocalRequest } from "./local";
 
 /** 브라우저로 나가는 값. 계정 번호, ARN, 오류 원문을 넣지 않는다. */
@@ -29,25 +29,32 @@ export type Source = string | { sso: string } | (() => Promise<AwsKey>) | undefi
 
 const TIMEOUT = 8_000;
 
+/** 쓸 로그인이 없다. 비워 두면 기본 자격 증명으로 읽게 된다. */
+const refuse = async () => Promise.reject(Object.assign(new Error(), { name: "CredentialsProviderError" }));
+
 /**
  * 어느 로그인을 쓸지는 여기서만 정한다. `env`에 프로필을 따로 두었으면 그것을 쓴다. 한 번의 SSO 로그인으로 함께 열린다.
  * `env`를 주지 않으면 저장소처럼 환경과 상관없는 것에 쓰는 기본 로그인이다.
  */
 export function currentLogin(choice = readChoice(), env?: Env): Omit<AwsStatus, "state" | "ssoOnly" | "badAccount"> & { source?: Source } {
   const own = env && profileOf(env);
+  // 그 프로필로 로그인했으면 함께 쓰는 선택이 Key이거나 끊겼어도 연다.
+  const ownId = own && choice?.own?.[env.key];
+  if (ownId) return { method: "sso", name: own, id: ownId, keyLeft: choice.keyLeft, source: { sso: own } };
   if (choice?.method === "key") {
     const { id, last4 } = choice;
     // 계정마다 이름이 같을 수 있다. 다른 계정의 키로 읽으면 그 기록을 이 환경의 것으로 저장한다.
-    const refuse = async () => Promise.reject(Object.assign(new Error(), { name: "CredentialsProviderError" }));
     if (own) return { method: "key", name: `****${last4}`, id, otherAccount: true, source: refuse };
     return { method: "key", name: `****${last4}`, id, source: () => savedKey(id, last4) };
   }
   if (choice) {
     const { id, keyLeft } = choice;
-    if (choice.method === "none") return { method: null, name: null, id, keyLeft };
+    if (choice.method === "none") return { method: null, name: null, id, keyLeft, source: refuse };
+    // 다른 환경의 프로필로만 로그인했다. 이 환경은 고르기 전과 같다.
+    if (own && !choice.profile && choice.own) return { method: null, name: own, id, keyLeft, source: own };
     if (own) return { method: "sso", name: own, id, keyLeft, source: { sso: own } };
     // 환경에 따로 둔 프로필로 로그인했어도 다른 환경까지 그 계정을 읽지 않는다.
-    if (!choice.profile || ENVS.some((one) => profileOf(one) === choice.profile)) return { ...fallback(), id, keyLeft };
+    if (!choice.profile || isOwnProfile(choice.profile)) return { ...fallback(), id, keyLeft };
     return { method: "sso", name: choice.profile, id, keyLeft, source: { sso: choice.profile } };
   }
   return own ? { method: null, name: own, source: own } : fallback();

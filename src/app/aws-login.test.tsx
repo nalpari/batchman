@@ -228,6 +228,14 @@ test("Key 로그인에는 보고 있는 환경을 싣는다", async () => {
   expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "key", accessKeyId: "a", secretAccessKey: "b", env: "qa" });
 });
 
+test("SSO 로그인에도 보고 있는 환경을 싣는다", async () => {
+  sent.mockResolvedValueOnce(Response.json({ profiles: ["sample-sso"] }));
+  await press(NONE, "SSO 로그인");
+  submit({ querySelector: () => ({ value: "sample-sso" }) });
+  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(sent.mock.calls[1][1].body)).toEqual({ action: "sso", profile: "sample-sso", env: "qa" });
+});
+
 test("정한 계정과 다르면 무엇이 다른지 알리되 계정 번호는 적지 않는다", () => {
   const shown = text(draw({ ...SSO, state: "mismatch" }));
   expect(shown).toContain("다른 AWS 계정");

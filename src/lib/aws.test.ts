@@ -172,6 +172,13 @@ test("Key로 로그인했으면 프로필을 따로 둔 환경에는 그 키를 
   expect(currentLogin(undefined, QA)).not.toHaveProperty("otherAccount");
 });
 
+test.each([{ live: "AKIAEXAMPLEEXAMPABCD" }, { live: 1 }, "live", ["live"], null])("전용 로그인의 모양이 틀리면 로그인하지 않은 것으로 본다: %j", (own) => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-live");
+  writeChoice({ id: CHOICE, method: "none" });
+  writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify({ id: CHOICE, method: "none", own }));
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ name: null, id: CHOICE });
+});
+
 test("환경에 정한 계정과 다르면 연결됨이라고 하지 않고, 계정 번호는 내보내지 않는다", async () => {
   vi.stubEnv("BATCH_QA_ACCOUNT", "111111111111");
   const other = answer({ ...IDENTITY, Account: "222222222222" });
@@ -212,6 +219,7 @@ test.each([
   { id: CHOICE, method: "other" },
   { method: "sso", profile: "chosen" },
   { id: "AKIAEXAMPLEEXAMPABCD", method: "sso", profile: "chosen" },
+  { id: CHOICE, method: "other", own: { live: CHOICE } },
   null,
 ])("모양이 틀린 선택 파일은 끊긴 것으로 보고 내용을 돌려주지 않는다: %j", async (choice) => {
   writeChoice({ id: CHOICE, method: "none" });
@@ -340,6 +348,14 @@ describe("SDK로 확인", () => {
       );
       expect(await getAwsStatus()).toEqual({ state: "connected", method: "sso", name: "sample-profile", id: CHOICE });
       expect(asked).toEqual([expect.stringMatching(/^\/sso\/federation\/credentials/), "/sts/"]);
+
+      // 연결을 끊은 뒤 라이브의 전용 프로필로만 로그인했으면 라이브만 연결된다.
+      vi.stubEnv("BATCH_LIVE_PROFILE", "sample-profile");
+      writeChoice({ id: CHOICE, method: "none", own: { live: CHOICE } });
+      expect(await getAwsStatus(undefined, LIVE)).toEqual({ state: "connected", method: "sso", name: "sample-profile", id: CHOICE, ssoOnly: true });
+      asked.length = 0;
+      expect(await getAwsStatus(undefined, QA)).toMatchObject({ state: "disconnected", name: null });
+      expect(asked).toEqual([]);
     });
   });
 

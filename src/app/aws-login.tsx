@@ -200,7 +200,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                void send({ action: "sso", profile: event.currentTarget.querySelector("select")?.value }, "sso");
+                void send({ action: "sso", profile: event.currentTarget.querySelector("select")?.value, env }, "sso");
               }}
             >
               <label>
