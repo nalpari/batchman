@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: 값을 돌려달라는 말을 막지 않는 기준과, CodeCommit 폴더를 여는 횟수를 실행마다 세는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 수정 프롬프트의 검사를 다시 엄격하게 하고 통째로 버리는 대신 걸린 문장만 빼는 것과, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 호출이나 재시도가 어떻게 되는지 서술하는 문장을 통과시키는 기준과, `pnpm analyze:try`가 확인한 점을 버린 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 코드가 하는 일의 설명과 다시 실행하라는 말을 구분하고, 답 전체 대신 그 문장만 빼는 것과 `pnpm analyze:try`가 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
