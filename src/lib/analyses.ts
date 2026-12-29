@@ -79,26 +79,30 @@ function logError(what: string, error: { code: string }) {
  */
 export async function getFailures(env: string, now: Date) {
   const supabase = await createClient();
-  const { data: runs, error } = await supabase
+  const since = new Date(now.getTime() - DAY).toISOString();
+  // 분석은 실행이 끝난 뒤에 시작하므로 같은 시각부터 보면 된다. 실행을 기다리지 않고 함께 읽는다.
+  const analyses = supabase
+    .from("analyses")
+    .select("task_id, status, attempts, started_at, error, title")
+    .eq("env", env)
+    .gte("started_at", since)
+    .order("started_at", { ascending: false })
+    .overrideTypes<Row[], { merge: false }>();
+  const failed = supabase
     .from("runs")
     .select(RUN)
     .eq("env", env)
     .eq("status", "FAILED")
-    .gte("stopped_at", new Date(now.getTime() - DAY).toISOString())
+    .gte("stopped_at", since)
     .lt("stopped_at", now.toISOString())
     .order("stopped_at", { ascending: false })
     .limit(LIST_LIMIT + 1)
     .overrideTypes<Run[], { merge: false }>();
+  const [{ data: runs, error }, rows] = await Promise.all([failed, analyses]);
   if (error) return logError("실패한 실행", error), null;
   if (runs.length === 0) return { items: [], more: false, unread: false };
 
   const shown = runs.slice(0, LIST_LIMIT);
-  const rows = await supabase
-    .from("analyses")
-    .select("task_id, status, attempts, started_at, error, title")
-    .eq("env", env)
-    .in("task_id", shown.map((run) => run.task_id))
-    .overrideTypes<Row[], { merge: false }>();
   if (rows.error) logError("원인 분석", rows.error);
   const byTask = new Map((rows.data ?? []).map((row) => [row.task_id, row]));
   return {
