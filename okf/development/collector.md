@@ -63,7 +63,7 @@ sources:
 
 준비할 것은 두 가지다. 없으면 버튼 자리에 무엇이 빠졌는지 나오고 자동 수집도 하지 않는다.
 
-1. Supabase의 SQL Editor에서 `supabase/migrations/*_app_collect.sql`을 실행한다.[^app-collect] 이전 버전을 실행했어도 한 번 더 실행한다. 최종 상태는 같다. 이어서 `*_analyses.sql`을 실행한다. 자동 수집의 규칙(`start_collection()`)을 여기서 바꾸므로, `*_app_collect.sql`을 나중에 다시 실행하면 `*_analyses.sql`도 다시 실행한다.
+1. Supabase의 SQL Editor에서 `supabase/migrations/*_app_collect.sql`을 실행한다.[^app-collect] 이전 버전을 실행했어도 한 번 더 실행한다. 최종 상태는 같다. 이어서 `*_analyses.sql`을 실행한다. 자동 수집의 규칙(`start_collection()`)을 여기서 바꾸므로, `*_app_collect.sql`을 나중에 다시 실행하면 `*_analyses.sql`도 다시 실행한다. 새 Supabase 프로젝트면 `pnpm db:sql`로 모든 SQL을 이은 `supabase/setup.sql`을 만들어 한 번에 실행한다. 끝에 주석으로 적힌 사람 추가는 따로 한다. 비어 있는 데이터베이스에만 쓴다.
 2. `.env.local`에 `AWS_REGION`, `BATCH_QA_CLUSTER`, `BATCH_QA_FAMILY`, `BATCH_QA_CONTAINER`, `BATCH_QA_LOG_GROUP`을 넣고 앱을 다시 켠다. `collector/.env`와 이름과 값이 같다. `SUPABASE_SECRET_KEY`는 옮기지 않는다.
 
 버튼을 누르면 이렇게 돈다.

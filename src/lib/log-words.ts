@@ -41,7 +41,7 @@ unavailable unaware unbound uncaught uncheck unchecked undefined under undo unex
 unsupported until up update upgrade upload upstream url use user username using usage utc utf valid validate validation validator value varchar variable vary varying verify version very via
 view violate violation virtual visible wait want warn warning was wasn watch way we web week were what when where whether which while who whole why will window with within without won work worker
 would wrap write writer wrong xml year yet you your zero zone
-abstract idx uk pk fk seq cnt memo ddl arn occur involve grammar satisfy unsatisfied express through qualify inline entitymanager readable nullable writable reachable
+abstract authorization bearer cookie sent lost thrown taken made idx uk pk fk seq cnt memo ddl arn occur involve grammar satisfy unsatisfied express through qualify inline entitymanager readable nullable writable reachable
 arraycopy asc avg cascade clob coalesce cross desc exists full having inner intersect limit nvl returning rownum union values sum
 apache baomidou batik catalina checkpoint cglib ddl dml dns dto ec2 eof gc glue groovy gzip iam ibatis jakarta javax jre jwt kafka lettuce lombok mariadb mybatis mvc mysql netty nginx nio okhttp
 orm oom pid pom rds restclient resttemplate s3 sdk sns sqs ssm sts tomcat tz uri uuid vo vpc webclient yaml yml

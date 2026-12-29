@@ -5,12 +5,20 @@ import { type SubmitEvent, useEffect, useState, useTransition } from "react";
 import type { AwsStatus } from "@/lib/aws";
 import type { AwsLoginResult } from "@/lib/aws-login";
 import styles from "./aws-status.module.css";
+import { Busy } from "./busy";
 
 const LABEL = {
   connected: "AWS 연결됨",
   disconnected: "AWS 연결 안 됨",
   failed: "AWS 확인 실패",
 };
+
+/** 답을 기다리는 동안 머리글에 보일 글. 없는 동작은 짧아 연결 상태를 그대로 둔다. */
+const DOING = new Map([
+  ["sso", "AWS 로그인 중"],
+  ["key", "AWS 로그인 중"],
+  ["disconnect", "AWS 연결 끊는 중"],
+]);
 
 const ERROR = {
   busy: "다른 AWS 로그인을 처리하는 중입니다. 잠시 뒤 다시 시도하세요.",
@@ -55,7 +63,9 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
   const [left, setLeft] = useState<{ tag: string | null; last4?: string }>();
   const [error, setError] = useState<Failure["error"]>();
   const [sending, setSending] = useState(false);
+  const [action, setAction] = useState(pending ? "sso" : "");
   const busy = sending || refreshing;
+  const doing = view === "waiting" ? DOING.get("sso") : busy && DOING.get(action);
 
   function show(next: View) {
     setError(undefined);
@@ -73,7 +83,8 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
     startRefresh(() => router.refresh());
   }
 
-  async function send(body: object, back: View) {
+  async function send(body: { action: string } & Record<string, unknown>, back: View) {
+    setAction(body.action);
     setSending(true);
     setError(undefined);
     const result = await ask(body);
@@ -82,6 +93,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
   }
 
   async function openSso() {
+    setAction("profiles");
     setSending(true);
     const result = await ask<{ profiles: string[] }>({ action: "profiles" });
     setSending(false);
@@ -92,6 +104,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
 
   /** 무엇을 지우는지 확인받도록 저장소에 남은 키를 먼저 물어본다. */
   async function openLeft() {
+    setAction("left");
     setSending(true);
     const result = await ask<{ tag: string | null; last4?: string } | { error: "key-left" }>({ action: "left" });
     setSending(false);
@@ -137,12 +150,13 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
   );
 
   return (
-    <details className={styles.help} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className={styles.status}>
+    <details className={`${styles.help} ${styles.sheet}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      {/* 하는 중에는 접거나 펴지 못하게 한다. 키보드로 눌러도 click이 온다. SSO 창을 기다릴 때는 오래 걸릴 수 있어 막지 않는다. */}
+      <summary className={styles.status} aria-disabled={busy} aria-busy={busy || view === "waiting"} onClick={(event) => busy && event.preventDefault()}>
         <i className={connected ? styles.on : styles.off} aria-hidden="true" />
-        {view === "waiting" ? "AWS 로그인 중..." : LABEL[state]}{" "}
-        {connected && <span className={styles.profile}>({label})</span>}{" "}
-        <u>{view === "waiting" ? "보기" : connected ? "연결 끊기" : "로그인"}</u>
+        {doing ? <Busy>{doing}</Busy> : LABEL[state]}{" "}
+        {connected && !doing && <span className={styles.profile}>({label})</span>}{" "}
+        {(!doing || !busy) && <u>{doing ? "보기" : connected ? "연결 끊기" : "로그인"}</u>}
       </summary>
       <div aria-live="off">
         {view === "waiting" ? (
@@ -196,7 +210,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
               <p>로그인을 누르면 브라우저에 AWS 로그인 창이 뜹니다.</p>
               <div className={styles.actions}>
                 <button className="btn" type="submit" disabled={busy}>
-                  {busy ? "로그인 중..." : "로그인"}
+                  {busy ? <Busy>로그인 중</Busy> : "로그인"}
                 </button>
                 {back}
               </div>
@@ -225,7 +239,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
             <p>AWS가 받아들이면 이 PC의 자격 증명 저장소에 저장합니다.</p>
             <div className={styles.actions}>
               <button className="btn" type="submit" disabled={busy}>
-                {busy ? "로그인 중..." : "로그인"}
+                {busy ? <Busy>로그인 중</Busy> : "로그인"}
               </button>
               {back}
             </div>

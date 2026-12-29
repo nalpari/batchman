@@ -28,7 +28,7 @@ test("원인이 적힌 WARN과 예외 메시지, Caused by를 원래 줄 번호�
     logger: "JobLauncherApplicationRunner",
     text: "Running default command line with: [baseAt=SCHEDULED]",
   });
-  expect(lines).toContainEqual(expect.objectContaining({ n: 42, level: "WARN", text: "문서 등록 실패: payKey=[비밀], status=500" }));
+  expect(lines).toContainEqual(expect.objectContaining({ n: 42, level: "WARN", text: "문서 등록 실패: payKey=***, status=500" }));
   expect(lines.map(({ n }) => n)).toEqual(expect.arrayContaining([41, 43, 105, 109]));
   expect(text).toContain("(스택 61줄 생략)\n105 14:05:06 ERROR SampleService: Encountered");
   expect(text).toContain("109 14:05:06 Caused by: java.lang.IllegalArgumentException: 틀림\n(스택 1줄, 다른 줄 25줄 생략)");
@@ -36,38 +36,38 @@ test("원인이 적힌 WARN과 예외 메시지, Caused by를 원래 줄 번호�
 });
 
 const BLOCKS: [name: string, lines: string[], leaked: RegExp, marker: string][] = [
-  ["Bearer 토큰", ["Authorization: Bearer firstPart", "secretTailAlpha"], /firstPart|secretTail/, "[비밀 1줄 생략]"],
-  ["JWT", ["Caused by: JwtException: eyJhbGciOiJub25lIn0.", "YWJjZGVmZ2hpamts.bXlTaWc"], /eyJ|YWJj/, "[비밀 1줄 생략]"],
+  ["Bearer 토큰", ["Authorization: Bearer firstPart", "secretTailAlpha"], /firstPart|secretTail/, "(값 1줄 생략)"],
+  ["JWT", ["Caused by: JwtException: eyJhbGciOiJub25lIn0.", "YWJjZGVmZ2hpamts.bXlTaWc"], /eyJ|YWJj/, "(값 1줄 생략)"],
   [
     "PEM",
     ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG/wBAQEFAASCBKcwggSjAgEAAoIBAQC", "abcd", "-----END PRIVATE KEY-----"],
     /MIIE|abcd/,
-    "[비밀 3줄 생략]",
+    "(값 3줄 생략)",
   ],
-  ["빈 비밀번호 다음 줄", ["password=", "admin!"], /admin/, "[비밀 1줄 생략]"],
-  ["빈 비밀번호 다음 줄의 공백", ["password:", "", "admin user"], /admin/, "[비밀 2줄 생략]"],
-  ["빈 비밀번호 다음 줄의 한글", ["password=", "하늘바다!"], /하늘/, "[비밀 1줄 생략]"],
-  ["빈 라벨 다음 줄", ["orderNo=", "foo bar"], /foo|bar/, "[값 1줄 생략]"],
-  ["JSON 본문", ["responseBody={", ' "names":[', ' "KIM_MIN_SU",', " 234,", " 345", " ]", "}"], /KIM|234|345/, "responseBody=[본문 7줄 생략]"],
-  ["라벨 없는 JSON", ["보낸 값", "{", '  "receiver": "x",', "  홍길동", "}"], /홍길동/, "[본문 4줄 생략]"],
-  ["앞에 진단이 있는 본문", ['응답 오류 status=500 responseBody={"a":1,', ' "b":"홍길동"}'], /홍길동/, "응답 오류 status=500 responseBody=[본문 2줄 생략]"],
-  ["XML 본문", ["requestBody=", "<orders>", "<name>", "홍길동", "</name>", "</orders>"], /홍길동/, "requestBody=[본문 6줄 생략]"],
-  ["날짜로 시작하는 본문", ["requestBody=", "2026-01-02 00:00:00,park.Hana,123"], /2026-01-02 00|park|Hana/, "requestBody=[본문 2줄 생략]"],
-  ["###이 든 본문", ["responseBody=", "### PAYLOAD", "李小龍", "END"], /李|PAYLOAD/, "responseBody=[본문 4줄 생략]"],
-  ["PEM 끝 표시가 든 본문", ["requestBody=", "a", "-----END X-----", "park.Hana"], /park|Hana/, "requestBody=[본문 4줄 생략]"],
-  ["날짜와 예외 이름이 든 JSON", ["responseBody={", "2026-01-01 00:00 홍길동", "AliceException", "minsu_user", "}"], /홍길동|Alice|minsu/, "[본문 5줄 생략]"],
-  ["첫 줄 뒤쪽에서 시작한 본문", [`${"가 ".repeat(2_000)}responseBody={`, ' "a":"홍길동", 김가나', "}"], /홍길동|김가나/, "[본문 3줄 생략]"],
-  ["URL 인코딩 본문", ["sent name%3Dhong%26a%3Db", "%26phone%3D01012345678 hong"], /hong|0101/, "[본문 2줄 생략]"],
+  ["빈 비밀번호 다음 줄", ["password=", "admin!"], /admin/, "(값 1줄 생략)"],
+  ["빈 비밀번호 다음 줄의 공백", ["password:", "", "admin user"], /admin/, "(값 2줄 생략)"],
+  ["빈 비밀번호 다음 줄의 한글", ["password=", "하늘바다!"], /하늘/, "(값 1줄 생략)"],
+  ["빈 라벨 다음 줄", ["orderNo=", "foo bar"], /foo|bar/, "(값 1줄 생략)"],
+  ["JSON 본문", ["responseBody={", ' "names":[', ' "KIM_MIN_SU",', " 234,", " 345", " ]", "}"], /KIM|234|345/, "responseBody=(본문 7줄 생략)"],
+  ["라벨 없는 JSON", ["보낸 값", "{", '  "receiver": "x",', "  홍길동", "}"], /홍길동/, "(본문 4줄 생략)"],
+  ["앞에 진단이 있는 본문", ['응답 오류 status=500 responseBody={"a":1,', ' "b":"홍길동"}'], /홍길동/, "응답 오류 status=500 responseBody=(본문 2줄 생략)"],
+  ["XML 본문", ["requestBody=", "<orders>", "<name>", "홍길동", "</name>", "</orders>"], /홍길동/, "requestBody=(본문 6줄 생략)"],
+  ["날짜로 시작하는 본문", ["requestBody=", "2026-01-02 00:00:00,park.Hana,123"], /2026-01-02 00|park|Hana/, "requestBody=(본문 2줄 생략)"],
+  ["###이 든 본문", ["responseBody=", "### PAYLOAD", "李小龍", "END"], /李|PAYLOAD/, "responseBody=(본문 4줄 생략)"],
+  ["PEM 끝 표시가 든 본문", ["requestBody=", "a", "-----END X-----", "park.Hana"], /park|Hana/, "requestBody=(본문 4줄 생략)"],
+  ["날짜와 예외 이름이 든 JSON", ["responseBody={", "2026-01-01 00:00 홍길동", "AliceException", "minsu_user", "}"], /홍길동|Alice|minsu/, "(본문 5줄 생략)"],
+  ["첫 줄 뒤쪽에서 시작한 본문", [`${"가 ".repeat(2_000)}responseBody={`, ' "a":"홍길동", 김가나', "}"], /홍길동|김가나/, "(본문 3줄 생략)"],
+  ["URL 인코딩 본문", ["sent name%3Dhong%26a%3Db", "%26phone%3D01012345678 hong"], /hong|0101/, "(본문 2줄 생략)"],
   [
     "SQL",
     ["### SQL: select customer from orders", " WHERE customer_id IN (12,34,56)", "   and name = 홍길동"],
     /12,34|홍길동/,
-    "[SQL 2줄 생략]",
+    "(SQL 2줄 생략)",
   ],
-  ["여러 줄로 찍은 SQL", ["Hibernate:", "    select", "        a.id", "    where a.name = '홍길동'"], /홍길동/, "[SQL 3줄 생략]"],
-  ["MyBatis 파라미터", ["==> Parameters: 홍길동(String), 첫 줄", "둘째 줄 김가나(String)"], /홍길동|김가나|둘째/, "[값 1줄 생략]"],
-  ["라벨 다음 줄의 값", ["receiver:", "  김가나 010"], /김가나|010/, "[값 1줄 생략]"],
-  ["여러 줄 메시지", ['java.lang.IllegalStateException: message="홍길동', "김가나 010", '이영희"'], /홍길동|김가나|이영희/, "[글 2줄 생략]"],
+  ["여러 줄로 찍은 SQL", ["Hibernate:", "    select", "        a.id", "    where a.name = '홍길동'"], /홍길동/, "(SQL 3줄 생략)"],
+  ["MyBatis 파라미터", ["==> Parameters: 홍길동(String), 첫 줄", "둘째 줄 김가나(String)"], /홍길동|김가나|둘째/, "(값 1줄 생략)"],
+  ["라벨 다음 줄의 값", ["receiver:", "  김가나 010"], /김가나|010/, "(값 1줄 생략)"],
+  ["여러 줄 메시지", ['java.lang.IllegalStateException: message="홍길동', "김가나 010", '이영희"'], /홍길동|김가나|이영희/, "(값 2줄 생략)"],
 ];
 const AFTER = "Caused by: java.lang.IllegalStateException: 틀림";
 test.each(BLOCKS)("줄을 나눠 찍은 값은 통째로 뺀다: %s", (_, block, leaked, marker) => {
@@ -77,7 +77,7 @@ test.each(BLOCKS)("줄을 나눠 찍은 값은 통째로 뺀다: %s", (_, block,
     const whole = [spring("ERROR", "실패"), ...block, after];
     for (const { text } of [trim(whole), trimLog([{ at, message: whole.join("\n") }]), trim([spring("ERROR", first), ...rest, after])]) {
       expect(text.replace(/^\d+ \d\d:\d\d:\d\d/gm, "")).not.toMatch(leaked);
-      expect(text.replace(/ …\([\d,]+자 생략\)/g, "")).toContain(marker);
+      expect(text.replaceAll(" …(뒷부분 생략)", "")).toContain(marker);
       expect(text).toContain("틀림");
     }
   }
@@ -104,7 +104,7 @@ const CAUSES: [name: string, lines: string[], kept: string[]][] = [
     [
       "Caused by: org.springframework.batch.core.job.parameters.InvalidJobParametersException: 전체 복사는 requestId와 dryRun=N을 같이 넣어야 합니다. requestId=771, dryRun=null",
     ],
-    ["InvalidJobParametersException: 전체 복사는 requestId와 dryRun=N을 같이 넣어야 합니다. requestId=[식별자], dryRun=null"],
+    ["InvalidJobParametersException: 전체 복사는 requestId와 dryRun=N을 같이 넣어야 합니다. requestId=***, dryRun=null"],
   ],
   [
     "컬럼 없음",
@@ -122,7 +122,7 @@ const CAUSES: [name: string, lines: string[], kept: string[]][] = [
       "a.b.AccessDeniedException: User: arn:aws:sts::123456789012:assumed-role/sample/abc is not authorized to perform: s3:GetObject on resource: arn:aws:ecs:r:123456789012:task/c/t because no identity-based policy allows the s3:GetObject action",
       "ERROR: permission denied for table orders",
     ],
-    ["is not authorized to perform: s3:GetObject on resource: [ARN] because no identity-based policy allows", "ERROR: permission denied for table orders"],
+    ["is not authorized to perform: s3:GetObject on resource: ********************…(35자) because no identity-based policy allows", "ERROR: permission denied for table orders"],
   ],
   [
     "외부 API 500",
@@ -131,7 +131,7 @@ const CAUSES: [name: string, lines: string[], kept: string[]][] = [
       "java.lang.IllegalStateException: 등록 요청이 끝났는지 모릅니다(저장됐는지 불분명함). doc_no=2026123, code=UNKNOWN, message=HTTP_500 내부",
       '외부 창고 API 응답 500: {"Message":"Something went wrong"}',
     ],
-    ["문서 등록 실패: payKey=[비밀], amount=[금액], status=500, code=REQUEST_FAILED_ON_SERVER", "등록 요청이 끝났는지 모릅니다(저장됐는지 불분명함). doc_no=[식별자], code=UNKNOWN, message=HTTP_500", "외부 창고 API 응답 500: [본문"],
+    ["문서 등록 실패: payKey=***, amount=*****, status=500, code=REQUEST_FAILED_ON_SERVER", "등록 요청이 끝났는지 모릅니다(저장됐는지 불분명함). doc_no=*******, code=UNKNOWN, message=HTTP_500", "외부 창고 API 응답 500: ********************…(34자)"],
   ],
 ];
 test.each(CAUSES)("가린 뒤에도 원인을 읽을 수 있다: %s", (_, block, kept) => {
@@ -146,7 +146,7 @@ test("자바의 제네릭은 본문의 태그가 아니다", () => {
 
 test("본문이 닫힌 줄의 뒤에 붙은 오류도 남긴다", () => {
   const { text } = trim([spring("ERROR", "requestBody={"), ' "a":"홍길동"', "} ERROR: permission denied for table orders"]);
-  expect(text).toContain("[본문 3줄 생략]");
+  expect(text).toContain("(본문 3줄 생략)");
   expect(text).toContain("ERROR: permission denied for table orders");
   expect(text).not.toContain("홍길동");
 });
@@ -206,4 +206,13 @@ test("한 이벤트에 여러 줄이 있거나 형식이 달라도 읽고, 제�
     [3, "ERROR", "2026-01-02 ERROR 실패"],
   ]);
   expect(trim([]).lines).toEqual([]);
+});
+
+test("여러 줄에 걸친 Failing row는 닫는 괄호가 나오는 줄까지 뺀다", () => {
+  const { text } = trim([
+    "ERROR: null value in column\n  Detail: Failing row contains (1, 문 앞에 두세요\n홍길동 부재 시\n경비실에 맡겨 주세요, null).\n다음 줄",
+  ]);
+  expect(text).not.toMatch(/홍길동|경비실/);
+  expect(text).toContain("(값 2줄 생략)");
+  expect(text).toContain("다음 줄");
 });

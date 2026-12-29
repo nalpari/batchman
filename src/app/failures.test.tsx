@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { PROMPT_WITHHELD } from "@/lib/openrouter";
 import { Failures } from "./failures";
 import { Cause } from "./runs/[task]/cause";
 
@@ -26,12 +27,17 @@ const failure: Parameters<typeof Cause>[0]["failure"] = {
   unread: false,
   points: [{ text: "설명 하나.", lines: [12, 40] }],
   unknowns: ["이유는 알 수 없습니다."],
+  confirmed: null,
+  prompt: "고쳐 <b>주세요</b>.",
+  source: null,
   evidence: [
     { n: 12, time: "14:05:06", level: "WARN", logger: "Sample", text: "<script>x</script>", cause: true },
     { n: 40, time: "14:05:07", text: "java.lang.IllegalStateException" },
   ],
   model: "sample/model",
   analyzedAt: stoppedAt,
+  redo: { running: false, error: null, since: null },
+  hasLog: true,
 };
 
 test("원인, 근거 번호, 최초 원인, 확인하지 못한 점을 글자로만 보인다", () => {
@@ -40,7 +46,30 @@ test("원인, 근거 번호, 최초 원인, 확인하지 못한 점을 글자로
   expect(html).toContain('id="line-12"');
   expect(html).toContain("&lt;script&gt;");
   expect(text(html)).toMatch(/aJob 1월 1일 18:00에 멈춤, 종료 코드 1 원인 설명 하나\. 1 2 .*로그로 확인하지 못한 점 이유는.*로그 근거.*최초 원인/);
+  expect(text(html)).toContain("*는 가린 글자이고");
   expect(text(html)).toContain("AI가 쓴 설명입니다. 다시 실행할지는 직접 확인하고 판단하세요.");
+});
+
+test("소스를 봤으면 확인한 점과 그 줄, 본 커밋을 보이고, 확인하지 못한 점은 보이지 않는다", () => {
+  const source = { kind: "github", repo: "sample-org/app", ref: "abcdef12".repeat(5), built: false } as const;
+  const confirmed = [{ text: "빈 값을 확인하지 않습니다.", refs: [{ file: "src/A.java", line: 38 }] }];
+  const shown = text(renderToStaticMarkup(<Cause failure={{ ...failure, unknowns: [], confirmed, source }} blocked={null} />));
+  expect(shown).toMatch(/확인한 점 빈 값을 확인하지 않습니다\. src\/A\.java:38/);
+  expect(shown).toContain("GitHub · sample-org/app, 커밋 abcdef12 (기본 브랜치의 최신 커밋이라 줄 번호가 다를 수 있음)");
+  expect(shown).not.toContain("로그로 확인하지 못한 점");
+  const none = text(renderToStaticMarkup(<Cause failure={{ ...failure, source: { ...source, ref: null } }} blocked={null} />));
+  expect(none).toMatch(/로그로 확인하지 못한 점.*sample-org\/app에서 이 로그의 코드를 찾지 못해/);
+});
+
+test("수정 프롬프트는 확인하지 못한 점 아래에 글자로만 보이고, 예전 분석에는 없다", () => {
+  const html = renderToStaticMarkup(<Cause failure={failure} blocked={null} />);
+  expect(html.indexOf("수정 프롬프트")).toBeGreaterThan(html.indexOf("로그로 확인하지 못한 점"));
+  expect(html).toContain("고쳐 &lt;b&gt;주세요&lt;/b&gt;.");
+  expect(html).toContain("AI가 쓴 설명입니다.");
+  expect(renderToStaticMarkup(<Cause failure={{ ...failure, prompt: null }} blocked={null} />)).not.toContain("수정 프롬프트");
+  const withheld = renderToStaticMarkup(<Cause failure={{ ...failure, prompt: PROMPT_WITHHELD }} blocked={null} />);
+  expect(withheld).toContain(PROMPT_WITHHELD);
+  expect(withheld).not.toContain("<button");
 });
 
 test.each([
@@ -51,10 +80,23 @@ test.each([
   [{ state: "failed", error: "constructor", final: true }, null, "분석하는 중에 문제가 생겼습니다. 더 분석하지 않습니다."],
   [{ state: "waiting" }, "key", "이 PC의 AI 분석 키가 거절됐습니다."],
   [{ state: "waiting" }, "credit", "이 PC의 키로 쓸 수 있는 OpenRouter 잔액이 없습니다."],
+  [{ state: "waiting" }, "sql", "SQL Editor에서"],
   [{ state: "nolog" }, null, "시작하지 못해 로그가 없습니다"],
-  [{ state: "old" }, null, "지난 24시간 안에 실패한 실행만 분석합니다."],
+  [{ state: "old" }, null, "지난 24시간 안에 실패한 실행만 자동으로 분석합니다."],
 ] as const)("결과가 없으면 이유를 말한다: %j, 막힌 이유 %s", (analysis, blocked, expected) => {
   const shown = text(renderToStaticMarkup(<Cause failure={{ ...failure, analysis }} blocked={blocked} />));
   expect(shown).toContain(expected);
   expect(shown).not.toContain("로그 근거 ");
+});
+
+test("다시 받지 못했으면 이유를 말하고 이전 결과를 그대로 보인다", () => {
+  const shown = text(renderToStaticMarkup(<Cause failure={{ ...failure, redo: { running: false, error: "withheld", since: null } }} blocked={null} redo={<b>버튼</b>} />));
+  expect(shown).toContain("새 결과를 받지 못해 이전 결과를 보입니다. AI의 답에 다시 실행하라는 말이 있어 보류했습니다.");
+  expect(shown).toMatch(/원인 설명 하나.*버튼.*이유는 알 수 없습니다/);
+});
+
+test("다시 실행하라는 문장을 뺐으면 몇 개인지 알린다", () => {
+  const shown = (points: object[]) => text(renderToStaticMarkup(<Cause failure={{ ...failure, points: points as typeof failure.points }} blocked={null} />));
+  expect(shown([{ text: "설명", lines: [12], dropped: 2 }])).toContain("다시 실행하라거나 위험한 지시로 보이는 문장 2개를 뺐습니다.");
+  for (const point of [{ text: "설명", lines: [12] }, { text: "설명", lines: [12], dropped: "x" }]) expect(shown([point])).not.toContain("뺐습니다");
 });

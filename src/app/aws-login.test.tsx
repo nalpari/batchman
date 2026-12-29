@@ -25,7 +25,8 @@ type Props = Parameters<typeof AwsLogin>[0];
 type Any = ReactElement<{
   children?: ReactNode;
   disabled?: boolean;
-  onClick?: () => unknown;
+  onClick?: (event?: object) => unknown;
+  "aria-disabled"?: boolean;
   onSubmit?: (event: object) => void;
 }>;
 const elements = (node: ReactNode): Any[] =>
@@ -57,6 +58,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** 머리글의 글과, 눌러도 접거나 펴지지 않는지. 키보드로 눌러도 click이 온다. */
+function toggle(props: Props) {
+  const summary = elements(draw(props)).find(({ type }) => type === "summary")!;
+  const preventDefault = vi.fn();
+  summary.props.onClick!({ preventDefault });
+  const inert = preventDefault.mock.calls.length > 0;
+  expect(summary.props["aria-disabled"]).toBe(inert);
+  return { label: text(summary).trim().replace(/\s+/g, " "), inert };
+}
+
 const NONE: Props = { state: "disconnected", method: null, name: null, pending: false };
 const controls = () => elements(draw(NONE)).filter((element) => ["button", "input", "select"].includes(element.type as string));
 const submit = (values: object) =>
@@ -72,7 +83,8 @@ test.each([
 
   sent.mockReturnValueOnce(new Promise(() => {}));
   submit(form);
-  expect(controls().map((control) => text(control))).toContain("로그인 중...");
+  expect(controls().map((control) => text(control))).toContain("로그인 중");
+  expect(toggle(NONE)).toEqual({ label: "AWS 로그인 중", inert: true });
   expect(controls().length).toBeGreaterThan(2);
   expect(controls().every((control) => control.props.disabled)).toBe(true);
 });
@@ -80,6 +92,7 @@ test.each([
 test("프로필 목록을 기다리는 동안 다른 방법을 고를 수 없다", () => {
   sent.mockReturnValueOnce(new Promise(() => {}));
   void press(NONE, "SSO 로그인");
+  expect(toggle(NONE)).toEqual({ label: expect.stringContaining("AWS 연결 안 됨"), inert: true });
   expect(controls().map((control) => [text(control), control.props.disabled])).toEqual([
     ["SSO 로그인", true],
     ["Key 로그인", true],
@@ -87,7 +100,20 @@ test("프로필 목록을 기다리는 동안 다른 방법을 고를 수 없다
 });
 
 test("SSO 창에서 마치기를 기다리는 동안 머리글에 로그인 중으로 보인다", () => {
-  expect(text(draw({ ...NONE, pending: true }))).toContain("AWS 로그인 중...");
+  const waiting = { ...NONE, pending: true };
+  // 오래 걸릴 수 있어 접었다가 다시 펼쳐 그만둘 수 있다.
+  expect(toggle(waiting)).toEqual({ label: "AWS 로그인 중 보기", inert: false });
+  expect(text(draw(waiting))).toContain("그만두기");
+  sent.mockReturnValueOnce(new Promise(() => {}));
+  void press(waiting, "그만두기");
+  expect(toggle(waiting).inert).toBe(true);
+});
+
+test("연결을 끊는 동안에는 끊는 중이라고 보이고 접거나 펼 수 없다", () => {
+  expect(toggle(SSO).inert).toBe(false);
+  sent.mockReturnValueOnce(new Promise(() => {}));
+  void press(SSO, "연결 끊기");
+  expect(toggle(SSO)).toEqual({ label: "AWS 연결 끊는 중", inert: true });
 });
 
 test("저장한 키 지우기는 한 번 확인한 뒤에만 보낸다", async () => {
@@ -161,9 +187,9 @@ test.each([
   press(NONE, "Key 로그인");
   await against(answer, async () => {
     submit({ querySelectorAll: () => [{ value: "a" }, { value: "b" }], reset() {} });
-    expect(text(draw(NONE))).toContain("로그인 중...");
+    expect(text(draw(NONE))).toContain("로그인 중");
     await vi.waitFor(() => expect(text(draw(NONE))).toContain(LOST), 2_000);
-    expect(text(draw(NONE))).not.toContain("로그인 중...");
+    expect(text(draw(NONE))).not.toContain("로그인 중");
     expect(controls().some((control) => control.props.disabled)).toBe(false);
   });
 });
@@ -178,9 +204,9 @@ test("SSO를 기다릴 때는 답이 오는 한 계속 묻고, 답이 끊기면 
       slots.effect();
       // 제한 시간(200ms)보다 오래 기다려도 답이 오면 그대로다.
       await vi.waitFor(() => expect(asked).toBe(2), 5_000);
-      expect(text(draw(waiting))).toContain("AWS 로그인 중...");
+      expect(text(draw(waiting))).toContain("AWS 로그인 중");
       await vi.waitFor(() => expect(text(draw(waiting))).toContain(LOST), 5_000);
-      expect(text(draw(waiting))).not.toContain("AWS 로그인 중...");
+      expect(text(draw(waiting))).not.toContain("AWS 로그인 중");
     },
   );
 }, 15_000);

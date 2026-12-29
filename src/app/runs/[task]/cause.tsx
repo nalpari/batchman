@@ -1,11 +1,14 @@
+import type { ReactNode } from "react";
 import type { Analysis, getFailure } from "@/lib/analyses";
 import type { analyzeBlock } from "@/lib/analyze";
-import type { Point } from "@/lib/openrouter";
+import { type Point, PROMPT_WITHHELD } from "@/lib/openrouter";
+import { REPO_KINDS } from "@/lib/repo-client";
 import { failureReason } from "@/lib/run-lanes";
 import { dateTime } from "../../lead";
 import styles from "./cause.module.css";
+import { Prompt } from "./prompt";
 
-type Failure = Exclude<Awaited<ReturnType<typeof getFailure>>, null | "error">;
+export type Failure = Exclude<Awaited<ReturnType<typeof getFailure>>, null | "error">;
 
 // 데이터베이스에서 온 이름으로 찾으므로 객체 대신 Map을 쓴다.
 const ERROR = new Map([
@@ -14,7 +17,7 @@ const ERROR = new Map([
   ["credit", "OpenRouter 잔액이 부족합니다."],
   ["cancelled", "분석하는 중에 멈췄습니다."],
   ["nolog", "이 실행의 로그를 찾지 못했습니다."],
-  ["long", "로그가 너무 길어 읽지 못했습니다."],
+  ["long", "로그가 너무 길거나 읽는 데 오래 걸려 분석하지 못했습니다."],
   ["ai", "AI가 답하지 않았습니다."],
   ["interrupted", "AI의 답을 기다리는 중에 멈췄습니다."],
   ["refused", "AI가 이 로그를 받지 않았습니다."],
@@ -44,10 +47,11 @@ function Cited({ text, lines, numbers }: Point & { numbers: Map<number, number> 
 }
 
 type Blocked = ReturnType<typeof analyzeBlock>;
-const BLOCKED: Record<NonNullable<Blocked>, string> = {
+export const BLOCKED: Record<NonNullable<Blocked>, string> = {
   nokey: "이 PC에는 AI 분석 키가 없습니다. 키가 있는 PC에서 분석하면 여기에 나옵니다.",
   key: "이 PC의 AI 분석 키가 거절됐습니다. OPENROUTER_API_KEY를 확인하고 batchman을 다시 켜세요.",
   credit: "이 PC의 키로 쓸 수 있는 OpenRouter 잔액이 없습니다. 잔액을 채우고 batchman을 다시 켜세요.",
+  sql: "분석을 저장할 준비가 되지 않았습니다. Supabase의 SQL Editor에서 supabase/migrations/20261228013000_analyses.sql을 다시 실행하세요.",
 };
 
 /** 결과가 없을 때의 제목과 설명. */
@@ -66,13 +70,13 @@ function describe(analysis: Exclude<Analysis, { state: "done" }>, blocked: Block
     case "nolog":
       return ["시작하지 못해 로그가 없습니다", "컨테이너가 뜨기 전에 멈춰 분석할 로그가 없습니다."];
     case "old":
-      return ["원인을 분석하지 않았습니다", "지난 24시간 안에 실패한 실행만 분석합니다."];
+      return ["원인을 분석하지 않았습니다", "지난 24시간 안에 실패한 실행만 자동으로 분석합니다."];
   }
 }
 
-/** 실패한 실행의 원인, 로그 근거, 로그로 확인하지 못한 점. AI가 쓴 글은 모두 글자로만 보인다. */
-export function Cause({ failure, blocked }: { failure: Failure; blocked: Blocked }) {
-  const { name, stoppedAt, ended, unread, points, unknowns, evidence, model, analyzedAt } = failure;
+/** 실패한 실행의 원인, 로그 근거, 확인한 점이나 확인하지 못한 점, 수정 프롬프트. AI가 쓴 글은 모두 글자로만 보인다. `redo`는 다시 받는 버튼. */
+export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: Blocked; redo?: ReactNode }) {
+  const { name, stoppedAt, ended, unread, points, unknowns, confirmed, source, prompt, evidence, model, analyzedAt } = failure;
   const analysis = failure.analysis;
   const done = analysis.state === "done";
   const [title, text] = done
@@ -80,6 +84,7 @@ export function Cause({ failure, blocked }: { failure: Failure; blocked: Blocked
     : unread
       ? ["분석 결과를 불러오지 못했습니다", "supabase/migrations/20261228013000_analyses.sql을 실행했는지 확인하고 새로고침하세요."]
       : describe(analysis, blocked);
+  const dropped = points[0]?.dropped;
   const numbers = new Map(evidence.map(({ n }, i) => [n, i + 1]));
 
   return (
@@ -96,31 +101,70 @@ export function Cause({ failure, blocked }: { failure: Failure; blocked: Blocked
         </div>
         {/* 권유를 걸러도 놓칠 수 있어 언제나 보인다. */}
         {done && <p className={styles.notice}>AI가 쓴 설명입니다. 다시 실행할지는 직접 확인하고 판단하세요.</p>}
+        {done && typeof dropped === "number" && <p className={styles.redo}>다시 실행하라거나 위험한 지시로 보이는 문장 {dropped}개를 뺐습니다.</p>}
+        {done && failure.redo.error && (
+          <p className={styles.stale}>새 결과를 받지 못해 이전 결과를 보입니다. {ERROR.get(failure.redo.error) ?? "분석하는 중에 문제가 생겼습니다."}</p>
+        )}
+        {redo}
       </div>
       {done && (
         <div className={styles.work}>
-          <section aria-labelledby="unknowns">
-            <h2 id="unknowns">로그로 확인하지 못한 점</h2>
-            {unknowns.length > 0 ? (
-              <ul className={styles.unknowns}>
-                {unknowns.map((unknown, i) => (
-                  <li key={i}>{unknown}</li>
-                ))}
-              </ul>
+          <div>
+            <section aria-labelledby="unknowns">
+              <h2 id="unknowns">{confirmed ? "확인한 점" : "로그로 확인하지 못한 점"}</h2>
+              {confirmed?.length ? (
+                <ul className={styles.unknowns}>
+                  {confirmed.map(({ text, refs }, i) => (
+                    <li key={i}>
+                      {text}
+                      {refs.map(({ file, line }) => (
+                        <code key={`${file}:${line}`}>
+                          {file}:{line}
+                        </code>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              ) : confirmed ? (
+                <p className={styles.unknowns}>코드를 봤지만 더 확인한 것이 없습니다.</p>
+              ) : unknowns.length > 0 ? (
+                <ul className={styles.unknowns}>
+                  {unknowns.map((unknown, i) => (
+                    <li key={i}>{unknown}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className={styles.unknowns}>따로 적힌 것이 없습니다.</p>
+              )}
+              <p className={styles.by}>
+                {confirmed ? "로그와 오류가 난 줄의 앞뒤 코드만" : "로그만"} 읽고 쓴 글이라 틀릴 수 있습니다. 로그 근거와 함께 보세요.
+                <br />
+                {source && (
+                  <>
+                    {REPO_KINDS[source.kind]} · {source.repo}
+                    {source.ref
+                      ? `, 커밋 ${source.ref.slice(0, 8)} (${source.built ? "실행한 이미지의 커밋" : "기본 브랜치의 최신 커밋이라 줄 번호가 다를 수 있음"})`
+                      : "에서 이 로그의 코드를 찾지 못해 로그만 봤습니다."}
+                    <br />
+                  </>
+                )}
+                {model}
+                {analyzedAt && `, ${dateTime(analyzedAt)}`}
+              </p>
+            </section>
+            {prompt === PROMPT_WITHHELD ? (
+              <section className={styles.prompt} aria-labelledby="prompt">
+                <h2 id="prompt">수정 프롬프트</h2>
+                <p>{prompt}</p>
+              </section>
             ) : (
-              <p className={styles.unknowns}>따로 적힌 것이 없습니다.</p>
+              prompt && <Prompt text={prompt} />
             )}
-            <p className={styles.by}>
-              로그만 읽고 쓴 글이라 틀릴 수 있습니다. 로그 근거와 함께 보세요.
-              <br />
-              {model}
-              {analyzedAt && `, ${dateTime(analyzedAt)}`}
-            </p>
-          </section>
+          </div>
           <section className={styles.tape} aria-labelledby="evidence">
             <header>
               <h2 id="evidence">로그 근거</h2>
-              <p>원래 로그의 줄 번호입니다. 값이 오는 자리는 종류와 길이만 남기고 가렸습니다. 문장에 섞인 이름처럼 모양으로 알 수 없는 것은 남았을 수 있습니다.</p>
+              <p>원래 로그의 줄 번호입니다. *는 가린 글자이고, 비밀번호와 토큰은 길이와 상관없이 ***로 적습니다. 문장에 섞인 이름처럼 모양으로 알 수 없는 것은 남았을 수 있습니다.</p>
             </header>
             <ol>
               {evidence.map(({ n, time, level, logger, text, cause }) => (

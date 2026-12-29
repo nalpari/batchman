@@ -2,7 +2,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readEnv } from "../../collector/src/config.ts";
 import { credentialsFor, silent, type Source } from "./aws";
 import { checkKey, diagnose, DiagnoseError, type Diagnosis, type Rejection } from "./openrouter";
+import { connectedRepo, isConnected, openRepo } from "./repo";
 import { ENV } from "./runs";
+import { createSourceReader, type SourceRef } from "./source";
 import { trimLog } from "./trim-log";
 import { within } from "./within";
 
@@ -18,8 +20,11 @@ type Reason = "aws" | "nolog" | "failed" | DiagnoseError["reason"];
 /** 다음 실행을 분석해도 똑같이 실패하는 이유. */
 const STOP: Reason[] = ["aws", "cancelled", "key", "credit", "interrupted"];
 
-/** `rejected`는 키가 거절된 이유. 키를 바꾸려면 앱을 다시 켜야 하므로 그때까지 분석하지 않는다. */
-type Work = { running?: AbortController; done: number; rejected?: Rejection };
+/**
+ * `rejected`는 키가 거절된 이유. 키를 바꾸려면 앱을 다시 켜야 하므로 그때까지 분석하지 않는다.
+ * `needsSql`은 저장할 열이 없는 것. SQL을 실행하면 다음 차례에 풀린다.
+ */
+type Work = { running?: AbortController; done: number; rejected?: Rejection; needsSql?: boolean };
 declare global {
   // `aws-login.ts`의 `batchmanAwsWork`와 같은 이유로 전역에 둔다.
   var batchmanAnalyze: Work | undefined;
@@ -28,12 +33,20 @@ const work = (): Work => (globalThis.batchmanAnalyze ??= { done: 0 });
 
 const apiKey = () => process.env.OPENROUTER_API_KEY?.trim() || null;
 /** 이 PC가 분석하지 않는 이유. 분석할 수 있으면 null. */
-export const analyzeBlock = () => (apiKey() ? (work().rejected ?? null) : "nokey");
+export const analyzeBlock = () => (apiKey() ? (work().rejected ?? (work().needsSql ? "sql" : null)) : "nokey");
 
-type Task = { task_id: string; lease: string; started_at: string; stopped_at: string };
+type Task = { task_id: string; lease: string; started_at: string; stopped_at: string; commit: string | null };
+type Result = Diagnosis & { source: SourceRef | null };
+type Reader = ReturnType<typeof createSourceReader>;
+
+/** 이 PC에 연결한 저장소를 읽는다. 연결하지 않았으면 null. `scripts/analyze-try.mjs`도 쓴다. */
+export function connectedSource(source: Source): Reader | null {
+  const repo = connectedRepo();
+  return repo && createSourceReader(repo, () => openRepo(repo, source), () => isConnected(repo));
+}
 
 /** 실행 하나의 로그 전체. 못 찾으면 null. `scripts/analyze-try.mjs`도 쓴다. */
-export async function readLog(source: Source, task: Omit<Task, "lease">, signal: AbortSignal) {
+export async function readLog(source: Source, task: Pick<Task, "task_id" | "started_at" | "stopped_at">, signal: AbortSignal) {
   // 쓸 때만 SDK를 읽는다.
   const [{ createAws }, providers] = await Promise.all([
     import("../../collector/src/aws.ts"),
@@ -48,25 +61,62 @@ export async function readLog(source: Source, task: Omit<Task, "lease">, signal:
   return aws.runLog(readEnv(process.env, ENV), task.task_id, new Date(since), new Date(until));
 }
 
-async function analyzeOne(source: Source, key: string, task: Task, signal: AbortSignal, deadline: number) {
-  let result: Diagnosis | { error: Reason };
-  let step: Reason = "aws";
+async function analyzeOne(source: Source, reader: Reader | null, key: string, task: Task, signal: AbortSignal, deadline: number) {
+  let result: Result | { error: Reason };
+  let step: Reason = "cancelled";
   try {
     signal.throwIfAborted(); // 맡는 사이에 멈췄다.
+    step = "aws";
     const events = await within(signal, readLog(source, task, signal));
     step = "failed";
     const log = trimLog(events ?? []);
-    result = log.lines.length ? await diagnose(key, log, signal, deadline) : { error: "nolog" };
+    if (log.lines.length === 0) result = { error: "nolog" };
+    else {
+      const found = events && reader ? await reader.read(events, task.commit, signal) : null;
+      const answer = await diagnose(key, { ...log, source: found, connected: reader?.connected }, signal, deadline);
+      // 읽은 뒤에 연결이 바뀌어 보내지 않았으면 저장소를 본 것으로 적지 않는다.
+      const used = found && (answer.confirmed || !found.ref) ? found : null;
+      result = { ...answer, source: used && { kind: used.kind, repo: used.repo, ref: used.ref, built: used.built } };
+    }
   } catch (error) {
     // 원문에는 로그나 계정 정보가 들어 있을 수 있어 분류한 이름만 남긴다.
     const name = error instanceof Error ? error.name : "";
     const before = signal.aborted ? "cancelled" : name === "LogTooLong" ? "long" : step;
-    const reason = error instanceof DiagnoseError ? error.reason : before;
+    const stopped = error instanceof DiagnoseError ? error.reason : before;
+    // 사용자가 멈춘 것이 아니라 시간이 다 된 것이면 횟수에 넣는다. 넣지 않으면 언제나 오래 걸리는 실행만 끝없이 다시 고른다.
+    const late = signal.aborted ? signal.reason?.name === "TimeoutError" : Date.now() >= deadline;
+    const reason = stopped === "cancelled" && step !== "cancelled" && late ? "long" : stopped;
     if (error instanceof DiagnoseError && error.rejected) work().rejected = error.rejected;
     console.error("원인 분석 실패", reason, name);
     result = { error: reason };
   }
   return result;
+}
+
+/** 분석한 결과나 실패한 이유를 남기고, 이유를 돌려준다. */
+async function finish(db: SupabaseClient, task: Task, result: Result | { error: Reason }) {
+  const reason = "error" in result ? result.error : null;
+  const done = "error" in result ? null : result;
+  const saved = await db.rpc("finish_analysis", {
+    p_env: ENV,
+    p_task_id: task.task_id,
+    p_lease: task.lease,
+    p_error: reason,
+    p_model: done?.model ?? null,
+    p_title: done?.title ?? null,
+    p_points: done?.points ?? null,
+    p_unknowns: done?.unknowns ?? null,
+    p_evidence: done?.evidence ?? null,
+    p_prompt: done?.prompt ?? null,
+    p_confirmed: done?.confirmed ?? null,
+    p_source_kind: done?.source?.kind ?? null,
+    p_source_repo: done?.source?.repo ?? null,
+    p_source_ref: done?.source?.ref ?? null,
+    p_source_built: done?.source?.ref ? done.source.built : null,
+  });
+  if (saved.data !== true) console.error("원인 분석을 남기지 못함", saved.error?.code ?? "");
+  work().done++;
+  return reason;
 }
 
 async function analyzeAll(source: Source, db: SupabaseClient, key: string, signal: AbortSignal, deadline: number) {
@@ -76,6 +126,12 @@ async function analyzeAll(source: Source, db: SupabaseClient, key: string, signa
     if (state !== "unknown") work().rejected = state;
     return console.error("원인 분석을 시작하지 않음", state);
   }
+  // 예전 SQL이면 분석해도 저장하지 못한다. 비용을 쓰기 전에 확인한다.
+  const ready = await db.from("analyses").select("prompt").limit(0);
+  work().needsSql = /^(?:PGRST20[45]|42P01|42703)$/.test(ready.error?.code ?? "");
+  if (ready.error) return console.error("원인 분석을 시작하지 않음", ready.error.code);
+
+  let reader: Reader | null = null;
   for (let i = 0; i < PER_CYCLE && !signal.aborted && Date.now() < deadline; i++) {
     // 어느 실행을 맡을지는 데이터베이스가 정한다. 여러 PC가 함께 불러도 겹치지 않는다.
     const start = await db.rpc("start_analysis", { p_env: ENV });
@@ -83,22 +139,9 @@ async function analyzeAll(source: Source, db: SupabaseClient, key: string, signa
     const task: Task | null = start.data;
     if (!task) return;
 
-    const result = await analyzeOne(source, key, task, signal, deadline);
-    const reason = "error" in result ? result.error : null;
-    const done = "error" in result ? null : result;
-    const finish = await db.rpc("finish_analysis", {
-      p_env: ENV,
-      p_task_id: task.task_id,
-      p_lease: task.lease,
-      p_error: reason,
-      p_model: done?.model ?? null,
-      p_title: done?.title ?? null,
-      p_points: done?.points ?? null,
-      p_unknowns: done?.unknowns ?? null,
-      p_evidence: done?.evidence ?? null,
-    });
-    if (finish.data !== true) console.error("원인 분석을 남기지 못함", finish.error?.code ?? "");
-    work().done++;
+    if (!reader?.connected()) reader = connectedSource(source);
+    const result = await analyzeOne(source, reader, key, task, signal, deadline);
+    const reason = await finish(db, task, result);
     if (reason && STOP.includes(reason)) return;
   }
 }
@@ -115,6 +158,56 @@ export function startAnalyze(source: Source, db: SupabaseClient) {
     .finally(() => {
       if (now.running === cancel) now.running = undefined;
     });
+}
+
+/** 다시 받기를 시작했는지. `limit`이면 `retryIn`초 뒤에 할 수 있다. 결과는 기다리지 않는다. */
+export type RedoResult =
+  | { ok: true }
+  | { skipped: "running" | "missing" }
+  | { skipped: "limit"; retryIn: number }
+  | { error: "busy" | "blocked" | "setup" | "aws" | "unreachable" | "ai" | "sql" | "closed" | "cancelled" | "failed" };
+
+/**
+ * 사람이 고른 실행 하나를 다시 분석한다. 맡을 때까지만 기다린다.
+ * `prepare`는 AWS 연결을 확인하고 저장할 곳을 준비한다. 그사이 AWS 로그인이 바뀌면 시작하지 않는다.
+ */
+export async function redoAnalyze(source: Source, id: string, prepare: () => Promise<{ db: SupabaseClient } | { error: "aws" | "unreachable" | "failed" }>): Promise<RedoResult> {
+  const key = apiKey();
+  const now = work();
+  if (!key || now.rejected) return { error: "blocked" };
+  if (now.running) return { error: "busy" };
+  const cancel = (now.running = new AbortController());
+  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(ANALYZE_LIMIT)]);
+  const deadline = Date.now() + ANALYZE_LIMIT;
+  const release = () => {
+    if (now.running === cancel) now.running = undefined;
+  };
+  let started = false;
+  try {
+    const ready = await prepare();
+    if ("error" in ready) return ready;
+    const state = await checkKey(key, signal);
+    if (signal.aborted) return { error: "cancelled" };
+    if (state === "unknown") return { error: "ai" };
+    if (state !== "ok") {
+      now.rejected = state;
+      return { error: "blocked" };
+    }
+    const { data, error } = await ready.db.rpc("redo_analysis", { p_env: ENV, p_task_id: id });
+    if (error) {
+      console.error("분석을 다시 시작하지 못함", error.code);
+      return { error: /^(?:PGRST20[245]|42P01|42703|42883)$/.test(error.code) ? "sql" : error.code === "42501" ? "closed" : "failed" };
+    }
+    if (data.skipped) return data.skipped === "limit" ? { skipped: "limit", retryIn: data.retry_in } : { skipped: data.skipped };
+    started = true;
+    void analyzeOne(source, connectedSource(source), key, data, signal, deadline)
+      .then((result) => finish(ready.db, data, result))
+      .catch((error) => console.error("원인 분석 실패", error instanceof Error ? error.name : ""))
+      .finally(release);
+    return { ok: true };
+  } finally {
+    if (!started) release();
+  }
 }
 
 /** 하던 분석을 멈춘다. 전의 AWS 로그인으로 로그를 더 읽지 않는다. */

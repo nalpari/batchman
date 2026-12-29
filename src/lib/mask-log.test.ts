@@ -170,31 +170,109 @@ test.each([
 });
 
 test.each([
-  ["memo=가나다라마바사", "memo=[글 7자]"],
-  ["foo=abcde", "foo=[값 5자]"],
-  ["foo=12345678", "foo=[숫자 8자리]"],
-  ["doc_no=12345, 금액=35000, 휴대폰: 010-1234-5678", "doc_no=[식별자], 금액=[금액], 휴대폰: [전화]"],
-  ["수령인: 홍길동, email=a@example.com, address=서울 강남구", "수령인: [이름], email=[이메일], address=[주소]"],
-  ["url=http://a.example/x token=abc", "url=[URL] token=[비밀]"],
-  ["message=HTTP_500 내부 시스템 오류", "message=HTTP_500 [글 9자]"],
-  ["상품명=무선 이어폰 블루, status=500", "상품명=[값 9자], status=500"],
-  ["주문번호:12345678 주문 실패", "주문번호:[식별자] 주문 실패"],
+  ["memo=가나다라마바사", "memo=*******"],
+  ["foo=abcde", "foo=*****"],
+  ["foo=12345678", "foo=********"],
+  ["doc_no=12345, 금액=35000, 휴대폰: 010-1234-5678", "doc_no=*****, 금액=*****, 휴대폰: 010-****-****"],
+  ["수령인: 홍길동, email=a@example.com, address=서울 강남구", "수령인: ***, email=*@*******.***, address=** ***"],
+  ["url=http://a.example/x token=abc", "url=****://*.*******/* token=***"],
+  ["message=HTTP_500 내부 시스템 오류", "message=HTTP_500 ** *** **"],
+  ["상품명=무선 이어폰 블루, status=500", "상품명=** *** **, status=500"],
+  ["주문번호:12345678 주문 실패", "주문번호:******** 주문 실패"],
   ["password=null, token: null", "password=null, token: null"],
-  ["insert into t (memo) values ('가나다라마')", "insert into t (memo) values ('[값 5자]')"],
-  ["Failing row contains (1, 가나)", "Failing row contains [값 7자]"],
+  ["insert into t (memo) values ('가나다라마')", "insert into t (memo) values ('*****')"],
+  ["Failing row contains (1, 가나)", "Failing row contains (*, **)"],
   [
     "User: arn:aws:sts::123456789012:assumed-role/r/s is not authorized to perform: s3:GetObject on resource: arn:aws:ecs:r:1:task/x because no identity-based policy allows the s3:GetObject action",
-    "User: [ARN] is not authorized to perform: s3:GetObject on resource: [ARN] because no identity-based policy allows the s3:GetObject action",
+    "User: ********************…(42자) is not authorized to perform: s3:GetObject on resource: ********************…(22자) because no identity-based policy allows the s3:GetObject action",
   ],
-  ['requestBody={"a":1}', "requestBody=[본문 7자]"],
-])("무엇이 얼마나 있었는지는 알린다: %s", (line, expected) => {
+  ['requestBody={"a":1}', 'requestBody={"*":*}'],
+])("값의 자리만 바뀌고 이름표와 문구는 그대로다: %s", (line, expected) => {
   expect(maskLine(line)).toBe(expected);
 });
 
-test("너무 긴 줄은 앞만 보고 나머지는 길이만 적는다", () => {
+test.each([
+  ["name=홍길동", "name=***"],
+  ["code_no=PO-20261221-18204", "code_no=**-********-*****"],
+  ["email=hong@example.com", "email=****@*******.***"],
+  ["전화 010-1111-1111, 01012345678, 02) 123-4567, 031.123.4567", "전화 010-****-****, 010********, 02) ***-****, 031.***.****"],
+  ["tel=+82 10 1234 5678", "tel=+82 ** **** ****"],
+  // 전화번호로 알아본 것만 앞을 남긴다.
+  ["doc_no=010-1111-1111", "doc_no=***-****-****"],
+  ["User kimminsu parkhana rejected", "User ******** ******** rejected"],
+  ["name=李小龍 name=José name=👍🏽가", "name=*** name=**** name=**"],
+  [`memo=${"가".repeat(20)}`, `memo=${"*".repeat(20)}`],
+  [`memo=${"가-".repeat(70)}`, "memo=********************…(140자)"],
+])("글자마다 별 하나로 바꾸고 구분 기호는 남긴다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["password=a", "password=***"],
+  ["password=abcdefghijklmnopqrstuvwxyz-0123456789", "password=***"],
+  ["Authorization: Bearer abc.def-ghi", "Authorization: ***"],
+  ["key eyJhbGciOi.eyJzdWIi.c2ln 끝", "key *** 끝"],
+  ["payKey=ab-cd, status=500", "payKey=***, status=500"],
+  ["token=abc%3D%3Dx, status=500", "***, status=500"],
+  ["sent password%3Dabcdef%26a%3Db", "sent ***"],
+  ["password is hunter2", "password is ***"],
+  ["secret was abcdef", "secret was ***"],
+  ["password not hunter2longer", "password not ***"],
+  ["password mismatch: expected hunter2", "password mismatch: expected ***"],
+  ["password changed to abcdef123", "password *** to ***"],
+  ["password invalid secret summer", "password invalid secret ***"],
+  ["api.key=abcdef123456", "api.key=***"],
+  ["session.id=abcdef123456", "session.id=***"],
+])("비밀 값은 길이도 모양도 알리지 않는다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["password is invalid", "password is invalid"],
+  ["token expired at 2026-12-28 10:00:00", "token expired at 2026-12-28 10:00:00"],
+  ["password must be at least 8 characters", "password must be at least 8 characters"],
+  ["token invalid: 401 Unauthorized", "token invalid: 401 Unauthorized"],
+  ["password is invalid, userId=abc123", "password is invalid, userId=******"],
+])("비밀 라벨 뒤의 정해진 문구는 남긴다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["memo=확인…요망", "memo=**…**"],
+  ["memo=㈜가나", "memo=***"],
+  [`memo=${"가…".repeat(15)}`, "memo=********************…(30자)"],
+  ["ｐａｓｓｗｏｒｄ＝ｈｕｎｔｅｒ２", "password=***"],
+  ["메일 발송 실패: 홍길동@example.com", "메일 발송 실패: ***@*******.***"],
+])("가린 글자 수는 원래 글자 수와 같다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test("비밀 값이 더 긴 값 안에 있어도 그 길이가 드러나지 않는다", () => {
+  for (const line of [(v: string) => `message=오류 token ${v}x1`, (v: string) => `requestBody={"password":"${v}"}`, (v: string) => `url=https://user:${v}@a.example/x`]) {
+    expect(maskLine(line("ab"))).toBe(maskLine(line("abcdefghijklmnop")));
+  }
+});
+
+test("잘린 줄의 끝까지 이어진 값은 더 있었다고 적는다", () => {
+  expect(maskLine(`memo=${"가".repeat(5_000)}`)).toMatch(/^memo=\*{20}…\([\d,]+자 이상\) …\(뒷부분 생략\)$/);
+});
+
+test.each([
+  ["name=***홍길동", /홍길동/],
+  ["name=*** 홍길동 ***", /홍길동/],
+  ["password=***hunter", /hunter/],
+  ["password: (본문 3줄 생략) hunter", /hunter/],
+  ["memo=\ue000\ue001 가나다", /가나다|[\ue000-\uf8ff]/],
+  ["*** kimminsu ***", /kimminsu/],
+  ["name=홍길동…(3자) 김가나", /홍길동|김가나/],
+])("로그에 표시와 같은 글이 있어도 값을 숨겨 내보내지 못한다: %s", (line, leaked) => {
+  expect(maskLine(line)).not.toMatch(leaked);
+});
+
+test("너무 긴 줄은 앞만 보고 나머지는 뺐다고만 적는다", () => {
   const masked = maskLine(`오류 ${"가".repeat(5_000)} 끝`);
   expect(masked.length).toBeLessThan(MAX_LINE + 50);
-  expect(masked).toMatch(/…\(\d,?\d{3}자 생략\)$/);
+  expect(masked).toMatch(/ …\(뒷부분 생략\)$/);
 });
 
 test.each(["'", '"', '{"a":', "a=", "a.", "1,", "주문 ", "<a>", "select ", "(a)=(", "a-", "가", "a@", "%3D", "010-", "서울 강남구 ", "a:", "[", "a ", "$$"])(

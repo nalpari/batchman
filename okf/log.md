@@ -1,7 +1,22 @@
 # Directory Update Log
 
+## 2026-12-29
+
+* **Update**: 리뷰에서 나온 결함을 고친 것을 [AI 원인 분석](development/ai-analysis.md)에 반영. 소스 가리기는 이름이 값보다 뒤에 오는 줄, `= {` 다음의 여러 줄 값, 점으로 이은 이름(`api.key`)을 가린다. 로그 가리기는 비밀 라벨 뒤 문구에 이어진 값을 `***`로 적고, 가린 글자 수를 원래 글자 기준으로 맞추고, 여러 줄 `Failing row`와 한글 이메일 앞부분을 가린다. CodeCommit 폴더 한도는 읽어 둔 폴더까지 넣어 세고, 한도에 걸려 끝까지 보지 못한 파일은 고르지 않는다. 수정 프롬프트 검사는 "실행해 …", "호출해 …", "배치를 돌려 …"처럼 이어지는 지시를 빼고, "실패한 경우 빈 목록을 돌려주세요"는 통과시킨다.
+
 ## 2026-12-28
 
+* **Update**: 값을 돌려달라는 말을 막지 않는 기준과, CodeCommit 폴더를 여는 횟수를 실행마다 세는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 수정 프롬프트의 검사를 다시 엄격하게 하고 통째로 버리는 대신 걸린 문장만 빼는 것과, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 호출이나 재시도가 어떻게 되는지 서술하는 문장을 통과시키는 기준과, `pnpm analyze:try`가 확인한 점을 버린 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 코드가 하는 일의 설명과 다시 실행하라는 말을 구분하고, 답 전체 대신 그 문장만 빼는 것과 `pnpm analyze:try`가 이유를 보이는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 로그인과 저장소 연결을 기다리는 동안 머리글에 하는 중이라고 보이고 누르지 못하게 한 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 다시 받다가 꺼진 실행을 자동 분석이 이어받을 때 표시를 비우는 것과, 다시 받을 때마다 화면을 새로 확인하는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영하고 고치지 않기로 한 한계를 더함.
+* **Update**: 실패한 실행 하나의 분석을 버튼으로 다시 받는 기능과 `redo_analysis()`를 [AI 원인 분석](development/ai-analysis.md)에, `redo` 동작을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 새 Supabase 프로젝트에 한 번에 실행할 SQL을 만드는 `pnpm db:sql`을 [실행 기록 수집](development/collector.md)에 추가.
+* **Update**: 소스와 AI의 답에서 비밀 값을 가리는 범위, 수정 프롬프트에 넣지 않는 것과 보류하는 조건, 저장소를 끊었을 때의 분석, 파일을 고르는 규칙, 5분이 다 됐을 때의 횟수, 판정에 쓰는 줄이 없는 로그를 찾는 방법을 [AI 원인 분석](development/ai-analysis.md)에 반영하고 한계를 더함.
+* **Update**: CodeCommit이나 GitHub 저장소를 연결해 오류가 난 줄의 소스를 함께 보고, 소스로 확인한 점과 수정 프롬프트를 남기는 기능을 [AI 원인 분석](development/ai-analysis.md)에 반영. [AWS 연결 상태와 로그인](development/aws-connection.md)의 API와 [batchman](projects/batchman.md)의 의존성도 맞춤.
+* **Update**: 가린 값을 종류 없이 글자마다 `*`로 적어 길이와 구분 기호를 남기고, 전화번호는 첫 묶음만, 비밀 값은 언제나 `***`로 적도록 바꾼 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 지난 실행 하나로 분석을 시험하는 `pnpm analyze:try`와, 세 번째 리뷰에서 나왔지만 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영. [batchman](projects/batchman.md)의 명령에도 추가.
 * **Update**: 두 번째 리뷰를 반영해 이름표가 붙은 값을 먼저 가리는 것, 본문이 닫히는 곳을 찾는 규칙, 재실행 안내 문구, 403 처리, 환경 행 잠금, 화면을 다시 확인하는 규칙, 고치지 않기로 한 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 자동 수집을 매시 0분부터 10분마다 한 번으로 바꾼 것을 [실행 기록 수집](development/collector.md)에, 안전한 것만 남기는 가리기, 15,000자 한도, 여러 PC를 합친 분석 한도, 키 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.

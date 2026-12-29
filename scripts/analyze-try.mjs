@@ -13,9 +13,10 @@ registerHooks({
   },
 });
 
-const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈춘 시각>]
+const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈춘 시각>] [--commit <이미지 태그>]
   예: pnpm analyze:try 0123456789abcdef0123456789abcdef --at 2026-01-02T14:05:07+09:00
   --at을 빼면 지난 14일의 로그에서 찾아 오래 걸릴 수 있습니다.
+  저장소를 연결해 뒀으면 코드도 봅니다. --commit을 빼면 기본 브랜치의 최신 커밋을 봅니다.
   한 번 돌릴 때마다 OpenRouter에 실제로 물어 비용이 듭니다.`;
 const HOUR = 60 * 60_000;
 
@@ -28,10 +29,10 @@ function stop(text) {
 
 function readArgs() {
   try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { at: { type: "string" } } });
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { at: { type: "string" }, commit: { type: "string" } } });
     const at = values.at === undefined ? null : Date.parse(values.at);
     if (positionals.length !== 1 || !/^[\w-]{1,64}$/.test(positionals[0]) || Number.isNaN(at)) return null;
-    return { id: positionals[0], at };
+    return { id: positionals[0], at, commit: values.commit ?? null };
   } catch {
     return null;
   }
@@ -45,15 +46,18 @@ async function main() {
   );
   if (missing.length) return stop(`.env.local에 이 값이 없습니다: ${missing.join(", ")}`);
 
-  const { ANALYZE_LIMIT, readLog } = await import("../src/lib/analyze.ts");
+  const { ANALYZE_LIMIT, connectedSource, readLog } = await import("../src/lib/analyze.ts");
   const { currentLogin, stateOf } = await import("../src/lib/aws.ts");
   const { checkKey, diagnose, DiagnoseError } = await import("../src/lib/openrouter.ts");
+  const { REPO_KINDS } = await import("../src/lib/repo-client.ts");
+  const { sourceText } = await import("../src/lib/source.ts");
   const { trimLog } = await import("../src/lib/trim-log.ts");
   const { within } = await import("../src/lib/within.ts");
   const deadline = Date.now() + ANALYZE_LIMIT;
   const signal = AbortSignal.timeout(ANALYZE_LIMIT);
 
   let events;
+  let reader;
   try {
     const { name, source } = currentLogin();
     if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
@@ -62,6 +66,7 @@ async function main() {
     // 스트림은 끝날 때 찍히는 줄로도 찾을 수 있어, 멈춘 시각을 알면 그 앞 두 시간만 본다.
     const started = stopped - (args.at === null ? 14 * 24 * HOUR : 2 * HOUR);
     const [started_at, stopped_at] = [started, stopped].map((time) => new Date(time).toISOString());
+    reader = connectedSource(source);
     events = await within(signal, readLog(source, { task_id: args.id, started_at, stopped_at }, signal));
   } catch (error) {
     // 오류 원문에는 계정 번호나 설정값이 들어 있을 수 있어 이름만 찍는다.
@@ -75,8 +80,15 @@ async function main() {
   const lines = raw.reduce((sum, message) => sum + message.split("\n").length, 0);
   const chars = raw.reduce((sum, message) => sum + message.length, 0);
   print("크기", `읽은 로그: ${count(lines)}줄, ${count(chars)}자\nAI에 보내는 글: ${count(log.lines.length)}줄, ${count(log.text.length)}자`);
-  print("AI에 보내는 글 (가린 뒤)", log.text);
+  print("AI에 보내는 글 (*는 가린 글자, 비밀 값은 길이와 상관없이 ***)", log.text);
   if (log.lines.length === 0) return stop("분석할 줄이 없습니다.");
+
+  const found = reader ? await reader.read(events, args.commit, signal) : null;
+  const repo = found && `${REPO_KINDS[found.kind]} · ${found.repo}`;
+  if (found?.ref) {
+    const base = found.built ? "--commit으로 찾은 커밋" : "기본 브랜치의 최신 커밋. 실행한 코드와 줄 번호가 다를 수 있음";
+    print("AI에 보내는 소스 (비밀 값은 ***)", `저장소: ${repo}\n기준: 커밋 ${found.ref} (${base})\n\n${sourceText(found)}`);
+  } else print("AI에 보내는 소스", repo ? `없음. ${repo}에서 이 로그의 코드를 찾지 못했습니다.` : "없음. 연결한 저장소가 없습니다.");
 
   const key = process.env.OPENROUTER_API_KEY?.trim();
   if (!key) return stop("OPENROUTER_API_KEY가 없어 AI에 묻지 않았습니다. .env.local에 넣고 다시 하세요.");
@@ -94,11 +106,21 @@ async function main() {
     const cost = used.some((one) => typeof one?.cost === "number") ? `$${Number(sum("cost").toFixed(6))}` : "응답에 없음";
     return `답을 받은 횟수: ${used.length}\n토큰: 입력 ${count(sum("prompt_tokens"))}, 출력 ${count(sum("completion_tokens"))}\n비용: ${cost}`;
   };
+  // 답은 이미 비밀 값을 가린 것이다.
+  const printDropped = (dropped) => dropped.length && print("다시 실행하라는 말이나 위험한 지시로 보고 뺀 문장", dropped.map(({ where, text, rule }) => `- ${where}: ${text} (규칙: ${rule})`).join("\n"));
   try {
-    const { model, title, points, unknowns } = await diagnose(key, log, signal, deadline, (one) => used.push(one));
+    const { model, title, points, unknowns, confirmed, prompt, dropped, unverified } = await diagnose(key, { ...log, source: found, connected: reader?.connected }, signal, deadline, (one) => used.push(one));
     const list = (items) => items.map((item) => `- ${item}`).join("\n") || "- 없음";
     print("AI의 답 (확인을 통과한 것)", `원인: ${title}\n${list(points.map(({ text, lines }) => `${text} (근거 ${lines.join(", ")}번 줄)`))}`);
-    print("로그로 확인하지 못한 점", list(unknowns));
+    if (confirmed) print("확인한 점", list(confirmed.map(({ text, refs }) => `${text} (${refs.map(({ file, line }) => `${file}:${line}`).join(", ")})`)));
+    else print("로그로 확인하지 못한 점", list(unknowns));
+    if (unverified?.given === 0) console.log("모델이 확인한 점을 주지 않음");
+    if (unverified?.items.length) {
+      const why = unverified.items.map(({ text, refs }) => `- ${text} → ${refs.join(", ") || "근거를 적지 않음"}`).join("\n");
+      print("버린 확인한 점", `근거 파일이나 줄이 보낸 소스에 없음: ${unverified.items.length}건 (모델이 준 것 ${unverified.given}건)\n${why}`);
+    }
+    print("수정 프롬프트", prompt);
+    printDropped(dropped);
     print("모델과 사용량", `모델: ${model}\n${usage()}`);
   } catch (error) {
     const WHY = {
@@ -109,6 +131,7 @@ async function main() {
       credit: "쓸 수 있는 잔액이 없습니다.",
     };
     const reason = error instanceof DiagnoseError ? error.reason : "failed";
+    if (error instanceof DiagnoseError) printDropped(error.dropped);
     print("모델과 사용량", usage());
     stop(`분석하지 못했습니다 (${reason}). ${WHY[reason] ?? "AI가 제때 답하지 않았거나 오류를 돌려줬습니다."}`);
   }

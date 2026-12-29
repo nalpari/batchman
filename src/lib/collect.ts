@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { collectEnv } from "../../collector/src/collect.ts";
 import { readEnv } from "../../collector/src/config.ts";
 import { storeWith } from "../../collector/src/store.ts";
-import { ANALYZE_LIMIT, cancelAnalyze, startAnalyze } from "./analyze";
+import { ANALYZE_LIMIT, cancelAnalyze, redoAnalyze, type RedoResult, startAnalyze } from "./analyze";
 import {
   checkAws,
   credentialsFor,
@@ -209,6 +209,25 @@ export async function startCollect(auto: boolean, seen: SeenLogin): Promise<Coll
   // 토큰을 갱신했으면 쿠키를 이 응답에 실어야 한다.
   await token;
   return { pending: true, job: job.id };
+}
+
+/** 실행 하나의 원인 분석을 다시 받는다. 수집은 하지 않는다. */
+export async function startRedo(id: unknown): Promise<RedoResult> {
+  if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) return { error: "failed" };
+  if (missingVars().length) return { error: "setup" };
+  let login;
+  try {
+    login = currentLogin();
+  } catch {
+    return { error: "aws" }; // 무엇을 골랐는지 모른다.
+  }
+  const { name, source } = login;
+  if (!name) return { error: "aws" };
+  return redoAnalyze(source, id, async () => {
+    const [state, token] = await Promise.all([checkAws(source), within(AbortSignal.timeout(CALL_LIMIT), accessToken()).catch(() => null)]);
+    if (state !== "connected") return { error: state === "failed" ? "unreachable" : "aws" };
+    return token ? { db: clientOf(token) } : { error: "failed" };
+  });
 }
 
 /** 하던 수집과 원인 분석을 멈춘다. 더 읽지도 저장하지도 않고, 바로 새 수집을 시작할 수 있다. */
