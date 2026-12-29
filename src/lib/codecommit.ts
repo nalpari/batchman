@@ -29,7 +29,7 @@ function toRepoError(error: unknown) {
   return new RepoError(stateOf(error) === "disconnected" ? "aws" : "failed");
 }
 
-/** 폴더를 이만큼만 연다. 폴더마다 한 번씩 물어야 해서 큰 저장소를 끝까지 볼 수 없다. */
+/** 한 실행에서 폴더를 이만큼만 본다. 폴더마다 한 번씩 물어야 해서 큰 저장소를 끝까지 볼 수 없다. */
 const MAX_FOLDERS = 55;
 const LANGUAGES = /^(?:java|kotlin|groovy|scala)$/;
 
@@ -44,13 +44,22 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
   type Listing = { commitId: string; files: string[]; folders: string[] };
   /** 같은 폴더는 한 번만 읽는다. 없는 폴더는 null. */
   const listings = new Map<string, Promise<Listing | null>>();
-  let opened = 0;
+  /** 이번 실행에서 본 폴더. 전에 읽어 둔 폴더도 센다. 그래야 같은 저장소에서 실행 순서와 상관없이 같은 곳까지 본다. */
+  const seen = new Set<string>();
+  /** 한도에 걸려 보지 못한 폴더가 있다. `find`가 찾기 전에 내린다. */
+  let cut = false;
   function folder(commitSpecifier: string, folderPath: string, abortSignal: AbortSignal) {
     const key = `${commitSpecifier} ${folderPath}`;
+    if (!seen.has(key)) {
+      if (seen.size >= MAX_FOLDERS) {
+        cut = true;
+        return Promise.resolve(null);
+      }
+      seen.add(key);
+    }
     const known = listings.get(key);
     if (known) return known;
     check();
-    if (opened++ >= MAX_FOLDERS) return Promise.resolve(null);
     const names = (list: (File | Folder)[] = []) => list.filter((one) => !("fileMode" in one) || one.fileMode !== "SYMLINK").map(({ relativePath }) => relativePath ?? "").filter(isPath);
     const job = client
       .send(new GetFolderCommand({ repositoryName, commitSpecifier, folderPath: folderPath || "/" }), { abortSignal })
@@ -100,7 +109,7 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
     },
 
     async resolve(tag, signal) {
-      opened = 0; // 실행마다 여기서 시작한다. 이미 연 폴더는 다시 세지 않는다.
+      seen.clear(); // 실행마다 여기서 시작한다.
       // 커밋 ID는 40자 전체여야 한다. 이름이 같은 브랜치는 그 이미지를 만든 커밋이 아닐 수 있어 태그만 찾는다.
       const full = tag?.match(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/)?.[0];
       const specifier = full ?? (tag && /^[\w.-]{1,128}$/.test(tag) && !tag.includes("..") ? `refs/tags/${tag}` : null);
@@ -115,7 +124,8 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
           }
           return { ref: await headOf(signal), built: false };
         })(),
-      );
+        // 커밋을 찾느라 연 폴더는 세지 않는다. 기본 브랜치는 처음 한 번만 물어서, 세면 실행마다 남는 횟수가 달라진다.
+      ).finally(() => seen.clear());
     },
 
     find: (ref, path, signal) =>
@@ -124,6 +134,7 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
           const parts = path.split("/");
           const file = parts.pop()!;
           const found: { path: string; main: boolean }[] = [];
+          cut = false;
           next: for await (const { root, main } of roots(ref, signal)) {
             // 위 폴더의 목록에 있는 것만 연다. 저장소에 없는 라이브러리의 이름은 대개 첫 단계에서 끝난다.
             let at = root;
@@ -133,7 +144,8 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
             }
             if ((await folder(ref, at, signal))?.files.includes(file)) found.push({ path: `${at}/${file}`, main });
           }
-          return pickOne(found);
+          // 끝까지 보지 못했으면 다른 후보가 더 있을 수 있어 고르지 않는다.
+          return cut ? null : pickOne(found);
         })(),
       ),
 

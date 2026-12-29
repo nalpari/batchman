@@ -392,6 +392,24 @@ test("이어서 보는 실행마다 폴더를 여는 횟수를 처음부터 센�
   expect(calls.filter((call) => call.startsWith("GetFolder"))).toEqual([]);
 });
 
+test("폴더 한도에 걸려 끝까지 보지 못했으면 몇 번을 찾아도 고르지 않는다", async () => {
+  const sample = (module: string, name: string) => [`${module}/src/main/java/com/sample/${name}.java`, body(name)];
+  // 같은 경로의 파일이 첫 모듈과 마지막 모듈에 있다.
+  files = Object.fromEntries(Array.from({ length: 30 }, (_, i) => sample(`m${i + 10}`, i === 0 || i === 29 ? "OrderService" : "Other")));
+  const find = async () => client.find((await client.resolve(null, never)).ref, "com/sample/OrderService.java", never);
+  const found = [];
+  for (let run = 0; run < 4; run++) found.push(await find());
+  expect(found).toEqual([null, null, null, null]);
+  // 후보가 하나여도 끝까지 보지 못했으면 실행 순서와 상관없이 고르지 않는다.
+  files = Object.fromEntries(Array.from({ length: 30 }, (_, i) => sample(`m${i + 10}`, i === 0 ? "OrderService" : "Other")));
+  await connect();
+  for (let run = 0; run < 4; run++) expect(await find()).toBeNull();
+  // 한도 안에서 다 본 저장소는 하나뿐인 파일을 고른다.
+  files = Object.fromEntries(Array.from({ length: 8 }, (_, i) => sample(`m${i + 10}`, i === 0 ? "OrderService" : "Other")));
+  await connect();
+  for (let run = 0; run < 4; run++) expect(await find()).toBe("m10/src/main/java/com/sample/OrderService.java");
+});
+
 test("GitHub는 여러 커밋을 이어서 봐도 횟수에 걸리지 않는다", async () => {
   const commits = Array.from({ length: 5 }, (_, i) => `${i + 1}`.repeat(40));
   const { read } = github({ "/commits/": (path) => new Response(path.slice("/commits/".length)) });
