@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: 보고 있는 환경에 빠진 것이 있어도 수집 요청이 통째로 실패한 이유를 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
 * **Update**: 틀린 계정 번호와 확인 실패를 막는 것, 화면이 신원을 잊는 때, 고치지 않기로 한 한계를 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환하는 동안 머리글을 막는 것을 [실행 기록 수집](development/collector.md)에, `pnpm analyze:try`의 계정 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 전용 프로필을 공통 선택으로 남기지 않는 것, 전용 환경의 SSO 전용 로그인, 계정 번호 대조, 화면에서 신원을 잠깐 다시 쓰는 규칙을 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환할 때의 표시와 나란히 읽기, 고치지 않기로 한 한계를 [실행 기록 수집](development/collector.md)에 반영. [로그인과 접근 확인](development/auth.md)도 맞춤.
 * **Update**: 화면에서 QD, QA, 라이브를 바꾸고 설정한 환경을 모두 수집하고 분석하는 것을 [실행 기록 수집](development/collector.md)에, 환경마다 다른 계정을 쓰는 규칙을 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 환경별 한도와 `--env`를 [AI 원인 분석](development/ai-analysis.md)에 반영.
