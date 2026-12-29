@@ -360,3 +360,27 @@ test("GitHub에서 링크나 하위 저장소는 읽지 않고, 받은 파일이
   expect(await github().read()).toMatchObject({ ref: null, excerpts: [] });
   vi.unstubAllGlobals();
 });
+
+test("이어서 보는 실행마다 폴더를 여는 횟수를 처음부터 센다", async () => {
+  // 폴더가 많아 커밋 하나를 보는 데 한도의 절반을 넘게 쓴다.
+  files = { ...Object.fromEntries(Array.from({ length: 36 }, (_, i) => [`a${i}/x.txt`, ""])), "z/src/main/java/com/sample/OrderService.java": body("OrderService") };
+  const commits = ["1", "2", "3", "4", "5"].map((n) => n.repeat(40));
+  for (const commit of commits) refs[commit] = commit;
+  const one = reader();
+  for (const commit of commits) {
+    calls = [];
+    expect(await one.read(events(...TRACE), commit, never)).toMatchObject({ ref: commit, built: true, excerpts: [{ marks: [50] }] });
+    expect(calls.length).toBeGreaterThan(30);
+  }
+  // 이미 본 커밋은 폴더를 다시 열지 않는다.
+  calls = [];
+  await one.read(events(...TRACE), commits[0], never);
+  expect(calls.filter((call) => call.startsWith("GetFolder"))).toEqual([]);
+});
+
+test("GitHub는 여러 커밋을 이어서 봐도 횟수에 걸리지 않는다", async () => {
+  const commits = Array.from({ length: 5 }, (_, i) => `${i + 1}`.repeat(40));
+  const { read } = github({ "/commits/": (path) => new Response(path.slice("/commits/".length)) });
+  for (const commit of commits) expect(await read(commit)).toMatchObject({ ref: commit, built: true, excerpts: [{}, {}] });
+  vi.unstubAllGlobals();
+});

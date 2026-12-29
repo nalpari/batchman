@@ -100,6 +100,7 @@ export async function openCodeCommit({ region, name }: CodeCommitRepo, credentia
     },
 
     async resolve(tag, signal) {
+      opened = 0; // 실행마다 여기서 시작한다. 이미 연 폴더는 다시 세지 않는다.
       // 커밋 ID는 40자 전체여야 한다. 이름이 같은 브랜치는 그 이미지를 만든 커밋이 아닐 수 있어 태그만 찾는다.
       const full = tag?.match(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/)?.[0];
       const specifier = full ?? (tag && /^[\w.-]{1,128}$/.test(tag) && !tag.includes("..") ? `refs/tags/${tag}` : null);
