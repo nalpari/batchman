@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { type Analysis, type getFailures, LIST_LIMIT } from "@/lib/analyses";
+import { type Env, hrefFor } from "@/lib/envs";
 import styles from "./failures.module.css";
 import { dateTime } from "./lead";
 
-type Props = { failures: Awaited<ReturnType<typeof getFailures>> };
+type Props = { env: Env; failures: Awaited<ReturnType<typeof getFailures>> };
 
 const STATE: Record<Exclude<Analysis["state"], "done">, string> = {
   analyzing: "분석 중",
@@ -14,7 +15,7 @@ const STATE: Record<Exclude<Analysis["state"], "done">, string> = {
 };
 
 /** 지난 24시간 동안 실패한 실행과 AI가 찾은 원인 한 줄. */
-export function Failures({ failures }: Props) {
+export function Failures({ env, failures }: Props) {
   if (failures?.items.length === 0) return null;
   return (
     <section className={styles.failures} aria-labelledby="failures">
@@ -27,7 +28,7 @@ export function Failures({ failures }: Props) {
           <ul>
             {failures.items.map(({ id, name, stoppedAt, analysis }) => (
               <li key={id}>
-                <Link href={`/runs/${id}`}>
+                <Link href={hrefFor(`/runs/${id}`, env)}>
                   <time dateTime={stoppedAt.toISOString()}>{dateTime(stoppedAt)}</time>
                   <span>{name}</span>
                   {analysis.state === "done" ? (

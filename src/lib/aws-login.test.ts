@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fromSSO } from "@aws-sdk/credential-providers";
 import { readChoice, ssoProfiles, writeChoice } from "./aws-choice";
 import { currentLogin } from "./aws";
+import { ENVS } from "./envs";
 import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "./aws-login";
 
 const { fake } = vi.hoisted(() => ({
@@ -143,6 +144,9 @@ function seen() {
   const { method, name, id } = currentLogin();
   return { method, name, id };
 }
+/** 기본 자격 증명으로 넘어가지 않고 거절하는지. */
+const refused = (env?: (typeof ENVS)[number]) =>
+  expect((currentLogin(undefined, env).source as () => Promise<unknown>)()).rejects.toMatchObject({ name: "CredentialsProviderError" });
 /** 남은 키를 확인하고 지울 때 화면이 보낼 값. */
 const seenLeft = async () => ({ ...seen(), ...(await leftKey()) });
 const OLD_ID = "11111111-1111-4111-8111-111111111111";
@@ -203,7 +207,7 @@ test("로그인하는 중에는 다른 동작을 받지 않고, 그만두면 프
   const both = await Promise.all([startSso("sample-sso"), startSso("sample-sso")]);
   expect(both).toEqual(expect.arrayContaining([{ pending: true }, { error: "busy" }]));
   expect(await disconnect(seen())).toEqual({ error: "busy" });
-  expect(await loginWithKey(ID, SECRET, async () => "connected")).toEqual({ error: "busy" });
+  expect(await loginWithKey(ID, SECRET, "qa", async () => "connected")).toEqual({ error: "busy" });
   expect(fake.spawned).toHaveLength(1);
   expect(process.listenerCount("exit")).toBe(listeners + 1);
 
@@ -234,7 +238,7 @@ test("AWS가 받아들인 키만 저장하고, 파일에는 끝 4자리만 적�
     expect(fake.saved).toBeNull();
     return "connected" as const;
   });
-  expect(await loginWithKey(` ${ID} `, `${SECRET}\n`, check)).toEqual({ ok: true });
+  expect(await loginWithKey(` ${ID} `, `${SECRET}\n`, "qa", check)).toEqual({ ok: true });
   const { id, ...key } = JSON.parse(fake.saved!);
   expect(key).toEqual({ accessKeyId: ID, secretAccessKey: SECRET });
   const file = JSON.parse(readFileSync(join(home, ".batchman", "aws-login.json"), "utf8"));
@@ -243,7 +247,7 @@ test("AWS가 받아들인 키만 저장하고, 파일에는 끝 4자리만 적�
 
 test("Key 로그인을 두 번 보내도 하나만 처리한다", async () => {
   const check = vi.fn(async () => "connected" as const);
-  expect(await Promise.all([loginWithKey(ID, SECRET, check), loginWithKey(ID, SECRET, check)])).toEqual([
+  expect(await Promise.all([loginWithKey(ID, SECRET, "qa", check), loginWithKey(ID, SECRET, "qa", check)])).toEqual([
     { ok: true },
     { error: "busy" },
   ]);
@@ -254,7 +258,7 @@ test.each([
   ["disconnected", "refused"],
   ["failed", "unreachable"],
 ] as const)("AWS의 답이 %s이면 저장하지 않는다", async (state, error) => {
-  expect(await loginWithKey(ID, SECRET, async () => state)).toEqual({ error });
+  expect(await loginWithKey(ID, SECRET, "qa", async () => state)).toEqual({ error });
   expect(fake.saved).toBeNull();
   expect(existsSync(join(home, ".batchman"))).toBe(false);
 });
@@ -267,13 +271,13 @@ test.each([
   [{}, []],
 ])("모양이 틀린 키 %j는 AWS에 묻지 않는다", async (id, secret) => {
   const check = vi.fn();
-  expect(await loginWithKey(id, secret, check)).toEqual({ error: "refused" });
+  expect(await loginWithKey(id, secret, "qa", check)).toEqual({ error: "refused" });
   expect(check).not.toHaveBeenCalled();
 });
 
 test("고른 방식을 적지 못하면 키를 남기지 않고, 로그에 키가 없다", async () => {
   writeFileSync(join(home, ".batchman"), ""); // 폴더를 만들 수 없다.
-  expect(await loginWithKey(ID, SECRET, async () => "connected")).toEqual({ error: "failed" });
+  expect(await loginWithKey(ID, SECRET, "qa", async () => "connected")).toEqual({ error: "failed" });
   expect(fake.saved).toBeNull();
   expect(JSON.stringify(logged)).not.toMatch(/AKIA|secret/);
 });
@@ -306,7 +310,7 @@ test.each([
 test("확인하는 사이 끝 4자리가 같은 다른 키로 바뀌었으면 새 키를 지우지 않는다", async () => {
   pickKey();
   const before = seen();
-  expect(await loginWithKey("AKIAOTHEROTHEROTOLD1", SECRET, async () => "connected")).toEqual({ ok: true });
+  expect(await loginWithKey("AKIAOTHEROTHEROTOLD1", SECRET, "qa", async () => "connected")).toEqual({ ok: true });
   expect(seen()).toMatchObject({ method: before.method, name: before.name });
   expect(await disconnect(before)).toEqual({ error: "changed" });
   expect(now()).toEqual([{ method: "key", last4: "OLD1" }, "AKIAOTHEROTHEROTOLD1"]);
@@ -325,7 +329,7 @@ async function loginWithSso() {
   await finished();
   return ssoProgress();
 }
-const loginWithNewKey = () => loginWithKey(ID, SECRET, async () => "connected");
+const loginWithNewKey = () => loginWithKey(ID, SECRET, "qa", async () => "connected");
 
 test.each([
   ["선택 파일을 쓰지 못함", { failRename: [1] }, "failed"],
@@ -353,7 +357,7 @@ test("키를 바꾸다 되돌리지도 못하면 저장된 키와 다른 끝 4�
   Object.assign(fake, { broken: [], failRename: [] });
   expect(await disconnect(seen())).toEqual({ error: "changed" });
   expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
-  expect(currentLogin().source).toBeUndefined();
+  await refused();
   expect(await leftKey()).toMatchObject({ last4: "OLD1" });
   expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
   expect(now()).toEqual([{ method: "none" }, null]);
@@ -537,7 +541,7 @@ test("이미 끊은 키는 새 키를 저장하다 실패해도 다시 선택되
   Object.assign(fake, { broken: [], failRename: [] });
   expect(await disconnect(seen())).toEqual({ error: "changed" });
   expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
-  expect(currentLogin().source).toBeUndefined();
+  await refused();
 });
 
 test.each([
@@ -562,4 +566,145 @@ test("남은 키를 물을 때 비밀 키나 전체 ID를 돌려주지 않는다
   expect(await leftKey()).toEqual({ tag: expect.stringMatching(/^[\da-f]{64}$/), last4: "OLD1" });
   fake.broken = ["read"];
   expect(await leftKey()).toEqual({ error: "key-left" });
+});
+
+test("환경에 따로 둔 프로필로 로그인해도 전에 고른 프로필은 그대로 둔다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  writeChoice({ id: "11111111-1111-4111-8111-111111111111", method: "sso", profile: "sample-sso" });
+  expect(await startSso("sample-old")).toEqual({ pending: true });
+  await finished();
+  expect(fake.spawned.at(-1)?.args).toEqual(["sso", "login", "--profile", "sample-old"]);
+  const own = { live: expect.stringMatching(/^[\da-f-]{36}$/) };
+  expect(readChoice()).toEqual({ id: "11111111-1111-4111-8111-111111111111", method: "sso", profile: "sample-sso", own });
+  // 같은 프로필로 다시 로그인한 것은 그 환경의 `id`로 구분한다.
+  const before = currentLogin(undefined, ENVS[2]).id;
+  await startSso("sample-old");
+  await finished();
+  expect(currentLogin(undefined, ENVS[2]).id).not.toBe(before);
+  // 고른 것이 없었으면 다른 환경은 AWS_PROFILE을 쓴다.
+  writeChoice(null);
+  await startSso("sample-old");
+  await finished();
+  expect(currentLogin()).toMatchObject({ method: null, name: "기본", source: undefined });
+});
+
+test("라이브 프로필로 로그인한 뒤 그 설정을 지우거나 이름을 바꿔도 다른 환경과 저장소는 라이브 계정을 읽지 않는다", async () => {
+  vi.stubEnv("AWS_PROFILE", "sample-base");
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  await startSso("sample-old");
+  await finished();
+  expect(readFileSync(join(home, ".batchman", "aws-login.json"), "utf8")).not.toContain("sample-old");
+  const [, QA, LIVE] = ENVS;
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ name: "sample-old", source: { sso: "sample-old" } });
+  for (const renamed of [undefined, "sample-sso"]) {
+    vi.stubEnv("BATCH_LIVE_PROFILE", renamed);
+    for (const env of [undefined, QA]) expect(currentLogin(undefined, env)).toMatchObject({ name: "sample-base", source: "sample-base" });
+  }
+  // 이어서 다른 전용 프로필로 다시 로그인해도 같다.
+  await startSso("sample-sso");
+  await finished();
+  vi.stubEnv("BATCH_LIVE_PROFILE", undefined);
+  expect(currentLogin().source).toBe("sample-base");
+});
+
+test("프로필을 따로 둔 환경에서는 Key 로그인을 받지 않는다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  const check = vi.fn(async () => "connected" as const);
+  for (const env of ["live", undefined, "prd"]) expect(await loginWithKey(ID, SECRET, env, check)).toEqual({ error: "sso-only" });
+  expect([check.mock.calls, fake.saved, readChoice()]).toEqual([[], null, null]);
+  expect(await loginWithKey(ID, SECRET, "qa", check)).toEqual({ ok: true });
+});
+
+test("그 환경에 정한 계정의 키가 아니면 저장하지 않는다", async () => {
+  expect(await loginWithKey(ID, SECRET, "qa", async () => "mismatch")).toEqual({ error: "account" });
+  expect([fake.saved, readChoice()]).toEqual([null, null]);
+});
+
+const [QD, QA, LIVE] = ENVS;
+const loginOwn = async (profile = "sample-old", env = "live") => {
+  await startSso(profile, env);
+  await finished();
+  expect(ssoProgress()).toEqual({ ok: true });
+};
+const seenIn = (env: (typeof ENVS)[number]) => {
+  const { method, name, id } = currentLogin(undefined, env);
+  return { method, name, id };
+};
+
+test("환경에 따로 둔 프로필로 로그인해도 다른 환경이 쓰던 Key는 그대로고, 그 환경은 연결된다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  expect(await loginWithKey(ID, SECRET, "qa", async () => "connected")).toEqual({ ok: true });
+  const qa = seenIn(QA);
+  globalThis.batchmanAwsRecent = new Map([["x", { at: Date.now() }]]);
+  await loginOwn();
+  expect(seenIn(QA)).toEqual(qa);
+  expect(await (currentLogin(undefined, QA).source as () => Promise<unknown>)()).toEqual({ accessKeyId: ID, secretAccessKey: SECRET });
+  const live = currentLogin(undefined, LIVE);
+  expect(live).toMatchObject({ method: "sso", name: "sample-old", source: { sso: "sample-old" } });
+  expect(live).not.toHaveProperty("otherAccount");
+  expect(globalThis.batchmanAwsRecent?.size).toBe(0); // 화면이 새로 확인한다.
+
+  // 라이브에서 끊으면 확인한 라이브만 끊는다. Key는 지우지 않는다.
+  expect(await disconnect(seenIn(LIVE))).toEqual({ ok: true });
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ otherAccount: true });
+  expect(seenIn(QA)).toEqual(qa);
+  expect(fake.saved).toContain(ID);
+  // Key를 쓰는 화면에서 끊으면 전처럼 모두 끊는다.
+  await loginOwn();
+  expect(await disconnect(seenIn(QA))).toEqual({ ok: true });
+  expect(now()).toEqual([{ method: "none" }, null]);
+  expect(currentLogin(undefined, LIVE).name).toBeNull();
+});
+
+test.each(["끊음", "깨진 파일"])("연결을 끊은 뒤 전용 프로필로 로그인하면 그 환경만 연결되고 나머지는 끊긴 채로 둔다: %s", async (how) => {
+  vi.stubEnv("AWS_PROFILE", "sample-sso");
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  vi.stubEnv("BATCH_QD_PROFILE", "sample-indented");
+  writeChoice({ id: OLD_ID, method: "none" });
+  if (how === "깨진 파일") writeFileSync(join(home, ".batchman", "aws-login.json"), "{");
+  await loginOwn();
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ method: "sso", name: "sample-old", source: { sso: "sample-old" } });
+  for (const env of [undefined, QD, QA]) {
+    expect(currentLogin(undefined, env).name).toBeNull();
+    await refused(env);
+  }
+  expect(await disconnect(seenIn(LIVE))).toEqual({ ok: true });
+  expect(currentLogin(undefined, LIVE).name).toBeNull();
+});
+
+test("고른 것이 없을 때 전용 프로필로 로그인해도 다른 환경은 전과 같은 자격 증명을 쓴다", async () => {
+  vi.stubEnv("AWS_PROFILE", "sample-sso");
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  vi.stubEnv("BATCH_QD_PROFILE", "sample-keys"); // SSO 프로필이 아니다.
+  const sources = () => [undefined, QD, QA].map((env) => currentLogin(undefined, env).source);
+  const before = sources();
+  await loginOwn();
+  expect(sources()).toEqual(before);
+  expect(currentLogin(undefined, LIVE).source).toEqual({ sso: "sample-old" });
+});
+
+test("전용 프로필이 AWS_PROFILE과 같아도 Key를 받지 않고, 다른 SSO 프로필로 로그인해도 따라가지 않는다", async () => {
+  vi.stubEnv("AWS_PROFILE", "sample-old");
+  vi.stubEnv("BATCH_QA_PROFILE", "sample-old");
+  const check = vi.fn(async () => "connected" as const);
+  expect(await loginWithKey(ID, SECRET, "qa", check)).toEqual({ error: "sso-only" });
+  expect(check).not.toHaveBeenCalled();
+  await loginOwn("sample-sso", "qd");
+  expect(currentLogin(undefined, QA).source).toEqual({ sso: "sample-old" });
+  expect(currentLogin(undefined, QD).source).toEqual({ sso: "sample-sso" });
+});
+
+test("AWS_PROFILE과 같은 전용 프로필은 그 환경에서 로그인하면 그 환경만, 다른 환경에서 로그인하면 함께 쓰는 선택을 바꾼다", async () => {
+  vi.stubEnv("AWS_PROFILE", "sample-old");
+  vi.stubEnv("BATCH_QA_PROFILE", "sample-old");
+  pickKey();
+  await loginOwn("sample-old", "qa");
+  expect(currentLogin(undefined, QA).source).toEqual({ sso: "sample-old" });
+  expect(currentLogin(undefined, QD)).toMatchObject({ method: "key", name: "****OLD1" });
+  expect(fake.saved).not.toBeNull();
+
+  await loginOwn("sample-old", "qd");
+  expect(now()).toEqual([{ method: "sso", profile: "sample-old" }, null]);
+  // 이름이 같은 고정 키로 넘어가지 않도록 SSO로만 찾는다.
+  for (const env of [QD, QA]) expect(currentLogin(undefined, env).source).toEqual({ sso: "sample-old" });
 });

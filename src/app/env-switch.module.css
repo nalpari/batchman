@@ -1,0 +1,11 @@
+.envs { display: flex; margin-left: auto; padding: 3px; border-radius: 8px; background: #dcdfe1; font-size: 14px; white-space: nowrap; }
+.envs > * { padding: 3px 12px; border-radius: 6px; color: var(--dim); }
+.envs a:hover { color: var(--ink); }
+.envs a[aria-current], .envs a:has(.pending) { background: var(--ink); color: #fff; font-weight: 600; }
+.envs [aria-disabled] { opacity: .5; }
+
+/* 불러오는 동안 전의 환경은 고르지 않은 모양으로, 그 기록은 보이지 않게 한다. 다른 환경의 기록으로 잘못 읽지 않게 한다. */
+.envs:has(.pending) a[aria-current]:not(:has(.pending)) { background: none; color: var(--dim); font-weight: inherit; }
+.envs:has(.pending) ~ *, :has(~ .envs .pending) { opacity: .35; }
+body:has(.pending) main { position: relative; visibility: hidden; }
+.loading { position: absolute; top: 48px; left: 0; visibility: visible; color: var(--dim); font-size: 17px; }

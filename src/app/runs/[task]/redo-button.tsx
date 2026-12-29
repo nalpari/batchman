@@ -15,6 +15,7 @@ const WHY = new Map([
   ["blocked", "이 PC의 AI 분석 키를 쓸 수 없습니다. 새로고침해 이유를 확인하세요."],
   ["setup", "AWS 수집 설정이 비어 있습니다. 첫 화면에서 확인하세요."],
   ["aws", "AWS에 연결돼 있지 않습니다. 첫 화면에서 연결한 뒤 다시 누르세요."],
+  ["account", "연결한 AWS 계정이 이 환경에 정한 계정이 아닙니다. 첫 화면에서 확인하세요."],
   ["unreachable", "AWS에 물어보지 못했습니다. 네트워크를 확인하고 다시 누르세요."],
   ["ai", "OpenRouter에 물어보지 못했습니다. 잠시 뒤에 다시 누르세요."],
   ["sql", "Supabase의 SQL Editor에서 supabase/migrations/20261228013000_analyses.sql을 다시 실행해야 합니다."],
@@ -24,7 +25,7 @@ const WHY = new Map([
 ]);
 
 /** `running`은 어느 PC든 이 실행을 다시 받는 중인지. 끝나면 `AnalysisWatch`가 화면을 새로 받는다. */
-export function RedoButton({ task, done, running }: { task: string; done: boolean; running: boolean }) {
+export function RedoButton({ task, env, done, running }: { task: string; env: string; done: boolean; running: boolean }) {
   const router = useRouter();
   const [refreshing, startRefresh] = useTransition();
   const [sending, setSending] = useState(false);
@@ -38,7 +39,7 @@ export function RedoButton({ task, done, running }: { task: string; done: boolea
     asking.current = true;
     setSending(true);
     setError("");
-    const result = await ask<RedoResult>({ action: "redo", task });
+    const result = await ask<RedoResult>({ action: "redo", task, env });
     asking.current = false;
     setSending(false);
     if ("skipped" in result && result.skipped === "limit") {

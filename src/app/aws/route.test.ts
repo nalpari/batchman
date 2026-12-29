@@ -64,10 +64,10 @@ test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action)
 
 test("받은 값을 넘긴다", async () => {
   expect(await (await send({ action: "profiles" })).json()).toEqual({ profiles: ["sample-sso"] });
-  await send({ action: "sso", profile: "sample-sso" });
-  expect(login.startSso).toHaveBeenCalledWith("sample-sso");
-  await send({ action: "key", accessKeyId: "a", secretAccessKey: "b" });
-  expect(login.loginWithKey).toHaveBeenCalledWith("a", "b");
+  await send({ action: "sso", profile: "sample-sso", env: "live" });
+  expect(login.startSso).toHaveBeenCalledWith("sample-sso", "live");
+  await send({ action: "key", accessKeyId: "a", secretAccessKey: "b", env: "live" });
+  expect(login.loginWithKey).toHaveBeenCalledWith("a", "b", "live");
   const seen = { method: "key", name: "****ABCD", id: "x" };
   await send({ action: "disconnect", ...seen });
   expect(login.disconnect).toHaveBeenCalledWith(expect.objectContaining(seen));
@@ -80,8 +80,8 @@ test("받은 값을 넘긴다", async () => {
   expect(repo.connectRepo).toHaveBeenCalledWith("github", "a/b", "t", "x");
   await send({ action: "repo-off", id: "x" });
   expect(repo.disconnectRepo).toHaveBeenCalledWith("x");
-  await send({ action: "redo", task: "t1" });
-  expect(collect.startRedo).toHaveBeenCalledWith("t1");
+  await send({ action: "redo", task: "t1", env: "live" });
+  expect(collect.startRedo).toHaveBeenCalledWith("t1", "live");
   await send({ action: "collected", job: "j" });
   expect(collect.collectProgress).toHaveBeenCalledWith("j");
 });

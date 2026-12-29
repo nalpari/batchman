@@ -6,9 +6,9 @@ const reader = (vars: NodeJS.ProcessEnv) => (name: string) => {
   return value;
 };
 
-export function readEnv(vars: NodeJS.ProcessEnv, code: string): BatchEnv {
+/** `prefix`는 변수 이름의 앞부분. 앱은 데이터베이스의 `prd`를 `BATCH_LIVE_*`에서 읽는다. */
+export function readEnv(vars: NodeJS.ProcessEnv, code: string, prefix = `BATCH_${code.toUpperCase()}`): BatchEnv {
   const need = reader(vars);
-  const prefix = `BATCH_${code.toUpperCase()}`;
   return {
     code,
     cluster: need(`${prefix}_CLUSTER`),

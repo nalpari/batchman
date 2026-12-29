@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { PROMPT_WITHHELD } from "@/lib/openrouter";
+import { ENVS } from "@/lib/envs";
 import { Failures } from "./failures";
 import { Cause } from "./runs/[task]/cause";
 
@@ -10,13 +11,13 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 test("실패한 실행마다 원인 한 줄이나 상태를 보이고 상세로 잇는다", () => {
   const item = { id: "t1", name: "aJob", stoppedAt, analysis: { state: "done", title: "<b>원인</b>" } as const };
   const failures = { items: [item, { ...item, id: "t2", analysis: { state: "analyzing" } as const }], more: true, unread: false };
-  const html = renderToStaticMarkup(<Failures failures={failures} />);
+  const html = renderToStaticMarkup(<Failures env={ENVS[1]} failures={failures} />);
   expect(html).toContain('href="/runs/t1"');
   expect(html).toContain("&lt;b&gt;원인&lt;/b&gt;");
   expect(text(html)).toContain("1월 1일 18:00 aJob 분석 중 최근 50건만 보입니다.");
-  expect(renderToStaticMarkup(<Failures failures={{ ...failures, items: [] }} />)).toBe("");
-  expect(text(renderToStaticMarkup(<Failures failures={{ ...failures, unread: true }} />))).toContain("분석 결과를 불러오지 못했습니다.");
-  expect(renderToStaticMarkup(<Failures failures={null} />)).toContain("불러오지 못했습니다");
+  expect(renderToStaticMarkup(<Failures env={ENVS[1]} failures={{ ...failures, items: [] }} />)).toBe("");
+  expect(text(renderToStaticMarkup(<Failures env={ENVS[1]} failures={{ ...failures, unread: true }} />))).toContain("분석 결과를 불러오지 못했습니다.");
+  expect(renderToStaticMarkup(<Failures env={ENVS[1]} failures={null} />)).toContain("불러오지 못했습니다");
 });
 
 const failure: Parameters<typeof Cause>[0]["failure"] = {

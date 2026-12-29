@@ -1,31 +1,241 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="batchman" width="420">
+  </picture>
+</p>
 
-## Getting Started
+# batchman
 
-This project uses [pnpm](https://pnpm.io). Install dependencies and run the development server:
+AWS에서 도는 배치가 잘 끝났는지 대신 봐 주고, 실패하면 AI가 왜 실패했는지 설명해 주는 프로그램입니다. 각자 PC에서 켜고, 결과는 Supabase라는 공용 저장소에 모아 팀이 같이 봅니다.
+
+## 기능 한눈에 보기
+
+| 기능 | 한 줄 설명 |
+| --- | --- |
+| [로그인](#1-로그인) | 허용된 사람만 Google 계정으로 들어옵니다. |
+| [AWS 연결](#2-aws-연결) | 배치 기록을 읽을 권한을 얻습니다. 읽기만 합니다. |
+| [수집](#3-수집) | 끝난 배치의 성공과 실패를 10분마다 모읍니다. |
+| [첫 화면](#4-첫-화면) | 지난 24시간의 결과를 한눈에 보여 줍니다. |
+| [AI 원인 분석](#5-ai-원인-분석) | 실패한 배치의 로그를 가린 뒤 AI에게 원인을 묻습니다. |
+| [저장소 연결](#6-저장소-연결) | 오류가 난 곳의 소스까지 보고 설명합니다. |
+| [AI 결과 다시 받기](#7-ai-결과-다시-받기) | 버튼을 눌러 분석을 한 번 더 합니다. |
+| [환경 전환](#8-환경-전환) | QD, QA, 라이브를 바꿔 가며 봅니다. |
+| [기다리는 동안의 표시](#9-기다리는-동안의-표시) | 지금 처리하는 중인지 알려 줍니다. |
+
+## 데이터가 흐르는 길
+
+```mermaid
+flowchart LR
+    aws["AWS<br/>배치 기록과 로그"]
+    app["내 PC의 batchman"]
+    db[("Supabase<br/>팀 공용 저장소")]
+    ai["OpenRouter의 AI"]
+    team["팀원들의 화면"]
+
+    aws -->|"1. 기록과 로그 읽기"| app
+    app -->|"2. 기록 저장"| db
+    app -->|"3. 가린 로그 보내기"| ai
+    ai -->|"3. 원인 설명"| app
+    app -->|"4. 설명 저장"| db
+    db -->|"5. 읽어서 보여 주기"| team
+```
+
+1. 내 PC의 batchman이 AWS에서 배치 기록과 로그를 읽습니다.
+2. 기록은 Supabase에 저장합니다.
+3. 실패 로그는 가린 뒤 OpenRouter의 AI에 보내 설명을 받습니다.
+4. 설명도 Supabase에 저장합니다.
+5. 팀원들의 화면은 Supabase에서 읽어 보여 줍니다.
+
+## 기능별 설명
+
+### 1. 로그인
+
+누가 쓰는지 확인합니다.
+
+- Google 계정으로 로그인합니다. 로그인 처리는 Supabase가 대신 해 줍니다.
+- Supabase에 "허용된 사람 목록"을 두고, 거기 있는 이메일만 들어올 수 있습니다.
+
+### 2. AWS 연결
+
+배치 기록을 읽을 권한을 얻습니다.
+
+- 화면에서 SSO 로그인을 고르면 PC의 AWS 명령(`aws sso login`)을 대신 실행합니다.
+- Key로 로그인하면 키는 Windows 자격 증명 관리자에 보관합니다. 파일이나 Supabase에는 넣지 않습니다.
+- AWS에는 읽기만 합니다. 배치를 켜거나 끄는 기능은 없습니다.
+
+### 3. 수집
+
+배치 기록을 가져옵니다.
+
+- AWS에 "최근에 끝난 배치 목록"을 물어보고, 성공인지 실패인지를 Supabase에 적어 둡니다.
+- "지금 수집"을 누르면 바로 합니다. AWS에 연결하고 화면을 켜 두면 10분마다 자동으로도 합니다. 다른 탭에 가려져 있는 동안에는 쉽니다.
+- 여러 사람이 동시에 켜 놓아도 자동 수집은 10분에 한 번만 합니다. Supabase가 "이번 10분은 누가 이미 했음"을 기억하기 때문입니다.
+
+### 4. 첫 화면
+
+한눈에 봅니다.
+
+- Supabase에 쌓인 기록을 읽어서 멈춘 배치가 몇 개인지 알리는 제목, 24시간 도표, 실패 목록을 그립니다.
+- 배치 결과는 AWS가 아니라 Supabase에서 읽으므로, AWS 로그인이 없는 팀원도 볼 수 있습니다.
+
+### 5. AI 원인 분석
+
+왜 실패했는지 알아봅니다. 수집이 끝나면 자동으로 시작합니다.
+
+1. 실패한 배치의 로그를 AWS에서 읽습니다.
+2. 로그가 길면 시작 부분, 오류 부분, 끝부분만 남겨 줄입니다.
+3. 이름, 전화번호, 결제 정보 같은 값을 별표로 가립니다. "안전하다고 아는 것만 남기고 나머지는 다 가리는" 방식입니다.
+4. 가린 로그를 OpenRouter라는 서비스를 통해 AI에 보내고, 원인 설명을 받습니다.
+5. AI의 답을 검사합니다. 근거로 든 로그 줄이 실제로 있는지 보고, "배치를 다시 돌리세요" 같은 위험한 말은 뺍니다.
+6. 결과를 Supabase에 저장해서 팀원 모두가 같은 설명을 봅니다.
+
+돈이 많이 나가지 않도록, 팀 전체를 합쳐 환경마다 10분에 5건까지만 분석합니다.
+
+> [!NOTE]
+> 가리기와 검사가 모든 경우를 잡아내지는 못합니다. 배치를 다시 실행할지는 사람이 직접 확인하고 판단합니다.
+
+### 6. 저장소 연결
+
+소스까지 보고 설명합니다.
+
+- CodeCommit이나 GitHub 저장소 주소를 넣으면, 오류가 난 줄의 앞뒤 소스 20줄씩을 읽어 AI에 같이 보냅니다. 소스에서는 비밀번호나 키 같은 비밀 값을 가립니다.
+- 그러면 AI가 "확인한 점"과, 다른 AI에게 수정을 시킬 때 쓸 "수정 프롬프트"까지 써 줍니다. 저장소가 없어도 수정 프롬프트는 나오지만, 로그만 보고 예측한 것입니다.
+- 소스를 통째로 내려받지 않고, 필요한 파일만 그때그때 읽습니다. 연결 정보는 내 PC에만 저장됩니다.
+
+### 7. AI 결과 다시 받기
+
+- 버튼을 누르면 같은 과정을 한 번 더 돌립니다. 배치를 다시 실행하는 것은 아닙니다.
+- 새 결과를 못 받으면 이전 결과를 그대로 둡니다.
+- 누를 때마다 AI 비용이 들고, 10분에 5건인 한도도 함께 씁니다.
+
+### 8. 환경 전환
+
+QD, QA, 라이브를 바꿔 가며 봅니다.
+
+- 화면 위 버튼으로 환경을 고릅니다. 고른 환경은 주소 끝에 `?env=live`처럼 붙습니다. 아무것도 붙지 않으면 QA입니다.
+- 환경마다 "어느 클러스터, 어느 로그를 볼지"를 `.env.local`에 적어 둡니다.
+- 라이브는 다른 AWS 계정이라, 라이브용 프로필을 적어 두고 그 프로필로만 읽습니다. 이때는 Key가 아니라 SSO로 로그인합니다.
+- 계정 번호를 적어 두면 엉뚱한 계정을 읽으려 할 때 멈춥니다.
+- 수집과 분석은 설정한 환경을 한꺼번에 돌립니다. 하나가 실패해도 나머지는 계속합니다.
+
+### 9. 기다리는 동안의 표시
+
+- 로그인, 저장소 연결, 다시 받기, 환경 전환 중에는 글자 뒤의 점이 늘어납니다.
+- 그동안 관련 버튼이 눌리지 않아 두 번 누를 걱정이 없습니다. 환경 전환 버튼과 SSO 로그인의 "그만두기"는 기다리는 중에도 누를 수 있습니다.
+
+## 정보가 어디에 있나
+
+| 정보 | 있는 곳 | 누가 보나 |
+| --- | --- | --- |
+| 배치 기록, AI 설명, 허용된 사람 목록 | Supabase | 팀 공용 |
+| AWS 키, GitHub 토큰 | Windows 자격 증명 관리자 | 내 PC에만 |
+| 저장소 연결, AWS 로그인 선택 | `~/.batchman` 폴더 | 내 PC에만 |
+| 환경 설정, OpenRouter 키 | `.env.local` 파일 | 내 PC에만 |
+
+로그 원문은 저장하지 않습니다. AI가 근거로 고른 줄만 가려서 Supabase에 남깁니다.
+
+## 시작하기
+
+### 필요한 것
+
+- Node.js 24 이상
+- [pnpm](https://pnpm.io)
+- 허용된 사람 목록에 등록된 Google 계정
+- AWS CLI와 SSO 프로필 (SSO로 로그인할 때. 프로필은 `aws configure sso`로 만듭니다.)
+- OpenRouter 키 (내 PC에서 AI 분석을 할 때)
+
+결과만 볼 팀원은 AWS와 OpenRouter 준비를 건너뛰어도 됩니다.
+
+### 설치
 
 ```bash
+git clone https://github.com/nalpari/batchman.git
+cd batchman
 pnpm install
+```
+
+### 환경 변수
+
+저장소 폴더에 `.env.local` 파일을 만들고 아래 값을 넣습니다. 실제 값은 팀에서 받습니다. 이 파일은 커밋하지 않습니다.
+
+| 이름 | 언제 필요한가 | 넣을 값 |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | 항상 | Supabase 프로젝트 주소 |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | 항상 | Supabase의 공개용(publishable) 키 |
+| `BATCHMAN_LOCAL` | AWS 연결, 수집, 분석 | `1` |
+| `AWS_REGION` | 수집, 분석 | AWS 리전. 모든 환경이 함께 씁니다. |
+| `AWS_PROFILE` | 선택 | 화면에서 로그인을 고르기 전에 쓸 프로필 이름 |
+| `OPENROUTER_API_KEY` | 분석 | OpenRouter 키 |
+| `OPENROUTER_MODEL` | 선택 | 쓸 AI 모델. 비우면 기본 모델을 씁니다. |
+
+볼 환경마다 아래 값도 넣습니다. `<환경>` 자리에는 `QD`, `QA`, `LIVE` 중 하나가 들어갑니다.
+
+| 이름 | 언제 필요한가 | 넣을 값 |
+| --- | --- | --- |
+| `BATCH_<환경>_CLUSTER` | 수집, 분석 | ECS 클러스터 이름 |
+| `BATCH_<환경>_FAMILY` | 수집, 분석 | 배치의 태스크 정의(family) 이름 |
+| `BATCH_<환경>_CONTAINER` | 수집, 분석 | 배치 컨테이너 이름 |
+| `BATCH_<환경>_LOG_GROUP` | 수집, 분석 | CloudWatch 로그 그룹 이름 |
+| `BATCH_<환경>_PROFILE` | 다른 AWS 계정의 환경 | 그 계정의 프로필 이름 |
+| `BATCH_<환경>_ACCOUNT` | 선택 (넣기를 권합니다) | 12자리 AWS 계정 번호. 다른 계정이면 읽지 않고 멈춥니다. |
+
+QA 환경의 예입니다. 값은 모두 지어낸 것입니다.
+
+```dotenv
+BATCHMAN_LOCAL=1
+AWS_REGION=ap-northeast-2
+BATCH_QA_CLUSTER=my-cluster
+BATCH_QA_FAMILY=my-batch
+BATCH_QA_CONTAINER=my-container
+BATCH_QA_LOG_GROUP=/my/log-group
+```
+
+### 실행
+
+```bash
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. 브라우저에서 <http://localhost:3000>을 엽니다. AWS 기능은 batchman을 켠 PC에서 `localhost`로 열었을 때만 나옵니다.
+2. Google 계정으로 로그인합니다.
+3. 화면 위에서 AWS에 로그인하고 "지금 수집"을 누릅니다.
 
-You can start editing the page by modifying `src/app/page.tsx`. The page auto-updates as you edit the file.
+`.env.local`을 고쳤으면 `pnpm dev`를 끄고 다시 켭니다.
 
-This project loads the [SUIT](https://github.com/sun-typeface/SUIT) font from jsDelivr, and uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to load Roboto for the Google sign-in button.
+<details>
+<summary>Supabase 프로젝트를 새로 만들 때 (관리자용)</summary>
 
-## Learn More
+1. `pnpm db:sql`을 실행하면 `supabase/setup.sql`이 생깁니다.
+2. 비어 있는 새 데이터베이스의 SQL Editor에서 이 파일을 한 번만 실행합니다. 이미 쓰는 데이터베이스에는 실행하지 않습니다.
+3. 파일 끝에 주석으로 적힌 안내를 따라 허용할 사람을 추가합니다. 추가하지 않으면 아무도 들어오지 못합니다.
+4. 처음에는 QA만 수집할 수 있습니다. 다른 환경은 같은 안내를 따라 엽니다.
+5. Supabase의 로그인 수단은 Google만 켭니다.
 
-To learn more about Next.js, take a look at the following resources:
+</details>
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 명령 모음
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| 명령 | 하는 일 |
+| --- | --- |
+| `pnpm dev` | 개발 서버를 켭니다. 평소에 쓰는 명령입니다. |
+| `pnpm build` | 배포용으로 빌드합니다. 타입 검사도 합니다. |
+| `pnpm start` | 빌드한 앱을 켭니다. |
+| `pnpm lint` | 코드 규칙을 검사합니다. |
+| `pnpm test` | 테스트를 돌립니다. |
+| `pnpm analyze:try <태스크 ID>` | 지난 실행 하나로 AI 분석을 시험합니다. Supabase에는 저장하지 않습니다. 돌릴 때마다 AI 비용이 듭니다. |
+| `pnpm db:sql` | 새 Supabase 프로젝트에 넣을 SQL 파일을 만듭니다. |
 
-## Deploy on Vercel
+`pnpm analyze:try`에는 이런 옵션을 붙일 수 있습니다.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+pnpm analyze:try 0123456789abcdef0123456789abcdef --at 2026-01-02T14:05:07+09:00 --env live
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `--at`: 실행이 멈춘 시각입니다. 빼면 지난 14일에서 찾아 오래 걸릴 수 있습니다.
+- `--env`: `qd`, `qa`, `live` 중 하나입니다. 빼면 QA입니다.
+- `--commit`: 실행한 이미지의 태그입니다. 저장소를 연결했을 때 그 시점의 소스를 봅니다.
+
+## 더 읽을 문서
+
+자세한 동작과 규칙, 알려진 한계는 [okf/index.md](okf/index.md)에서 시작합니다.

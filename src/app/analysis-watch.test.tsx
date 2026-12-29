@@ -33,7 +33,7 @@ vi.mock("@/lib/analyses", async (original) => ({
   getFailures: async () => (server.onRead(), { items: [{ id: "t1", analysis: { state: server.state } }], more: false, unread: false }),
   getFailure: async () => (server.onRead(), { analysis: { state: server.state }, redo: server.redo }),
 }));
-vi.mock("@/lib/runs", () => ({ ENV: "qa", getRecentRuns: async () => ({ rows: [], summary: {}, lastCollectedAt: null, now: new Date(1) }) }));
+vi.mock("@/lib/runs", () => ({ currentTime: () => new Date(1), getRecentRuns: async () => ({ rows: [], summary: {}, lastCollectedAt: null, now: new Date(1) }) }));
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -72,7 +72,7 @@ const find = (node: unknown): ReactElement<Parameters<typeof AnalysisWatch>[0]> 
   return node.type === AnalysisWatch ? (node as never) : find(node.props.children);
 };
 const pages = [
-  ["첫 화면", () => Home()],
+  ["첫 화면", () => Home({ params: Promise.resolve({}), searchParams: Promise.resolve({}) })],
   ["상세", () => RunPage({ params: Promise.resolve({ task: "t1" }), searchParams: Promise.resolve({}) })],
 ] as const;
 

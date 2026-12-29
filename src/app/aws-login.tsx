@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { type SubmitEvent, useEffect, useState, useTransition } from "react";
 import type { AwsStatus } from "@/lib/aws";
 import type { AwsLoginResult } from "@/lib/aws-login";
+import type { Env } from "@/lib/envs";
 import styles from "./aws-status.module.css";
 import { Busy } from "./busy";
 
@@ -11,6 +12,7 @@ const LABEL = {
   connected: "AWS 연결됨",
   disconnected: "AWS 연결 안 됨",
   failed: "AWS 확인 실패",
+  mismatch: "다른 AWS 계정",
 };
 
 /** 답을 기다리는 동안 머리글에 보일 글. 없는 동작은 짧아 연결 상태를 그대로 둔다. */
@@ -27,6 +29,8 @@ const ERROR = {
   timeout: "5분 안에 로그인하지 않아 멈췄습니다. 다시 시도하세요.",
   cancelled: "로그인을 그만뒀습니다.",
   refused: "AWS가 이 키를 받아들이지 않았습니다. 두 값을 확인하세요. ASIA로 시작하는 임시 키는 쓸 수 없습니다.",
+  "sso-only": "이 환경은 AWS 프로필을 따로 쓰므로 Key를 받지 않습니다. SSO로 로그인하세요.",
+  account: "이 환경에 정한 AWS 계정의 키인지 확인되지 않아 저장하지 않았습니다.",
   unreachable: "AWS에 물어보지 못해 키를 저장하지 않았습니다. 네트워크를 확인하고 다시 시도하세요.",
   changed: "그사이 연결이 바뀌어 끊지 않았습니다. 지금 연결을 확인하고 다시 누르세요.",
   "key-left": "저장한 키를 지우지 못해 그대로 뒀습니다. 이 PC의 자격 증명 저장소를 확인하고 다시 시도하세요.",
@@ -54,7 +58,7 @@ export async function ask<T = AwsLoginResult>(body: object): Promise<T | { error
 
 type View = "choose" | "sso" | "key" | "forget" | "waiting";
 
-export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatus & { pending: boolean }) {
+export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, ssoOnly, badAccount, pending }: AwsStatus & { env: Env["key"]; pending: boolean }) {
   const router = useRouter();
   const [refreshing, startRefresh] = useTransition();
   const [open, setOpen] = useState(pending);
@@ -118,7 +122,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
     const form = event.currentTarget;
     const [accessKeyId, secretAccessKey] = [...form.querySelectorAll("input")].map((input) => input.value);
     form.reset(); // 보낸 키를 화면에 남기지 않는다.
-    void send({ action: "key", accessKeyId, secretAccessKey }, "key");
+    void send({ action: "key", accessKeyId, secretAccessKey, env }, "key");
   }
 
   useEffect(() => {
@@ -154,7 +158,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
       {/* 하는 중에는 접거나 펴지 못하게 한다. 키보드로 눌러도 click이 온다. SSO 창을 기다릴 때는 오래 걸릴 수 있어 막지 않는다. */}
       <summary className={styles.status} aria-disabled={busy} aria-busy={busy || view === "waiting"} onClick={(event) => busy && event.preventDefault()}>
         <i className={connected ? styles.on : styles.off} aria-hidden="true" />
-        {doing ? <Busy>{doing}</Busy> : LABEL[state]}{" "}
+        {doing ? <Busy>{doing}</Busy> : badAccount ? "AWS 계정 설정 오류" : LABEL[state]}{" "}
         {connected && !doing && <span className={styles.profile}>({label})</span>}{" "}
         {(!doing || !busy) && <u>{doing ? "보기" : connected ? "연결 끊기" : "로그인"}</u>}
       </summary>
@@ -196,7 +200,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                void send({ action: "sso", profile: event.currentTarget.querySelector("select")?.value }, "sso");
+                void send({ action: "sso", profile: event.currentTarget.querySelector("select")?.value, env }, "sso");
               }}
             >
               <label>
@@ -225,7 +229,7 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
               <div className={styles.actions}>{back}</div>
             </>
           )
-        ) : view === "key" ? (
+        ) : view === "key" && !ssoOnly ? (
           <form onSubmit={submitKey} autoComplete="off">
             {/* name을 붙이지 않는다. 스크립트 없이 제출되어도 키가 주소에 실리지 않는다. */}
             <label>
@@ -248,17 +252,29 @@ export function AwsLogin({ state, method, name, id, keyLeft, pending }: AwsStatu
           <>
             {state === "failed" ? (
               <p>AWS에 물어보지 못해 연결됐는지 알 수 없습니다. 네트워크를 확인하고 새로고침하세요.</p>
+            ) : badAccount ? (
+              <p>.env.local의 BATCH_{env.toUpperCase()}_ACCOUNT 값이 12자리 숫자가 아닙니다. 고치고 batchman을 다시 켜세요.</p>
+            ) : state === "mismatch" ? (
+              <p>연결한 AWS 계정이 이 환경에 정한 계정(BATCH_{env.toUpperCase()}_ACCOUNT)과 다릅니다. 프로필을 확인하거나 맞는 계정으로 로그인하세요.</p>
             ) : (
-              <p>AWS에 로그인할 방법을 고르세요.</p>
+              <p>
+                {otherAccount
+                  ? "이 환경은 다른 AWS 계정이라 저장한 Key로는 볼 수 없습니다. SSO로 로그인하세요."
+                  : ssoOnly
+                    ? "이 환경은 AWS 프로필을 따로 쓰므로 SSO로만 로그인합니다."
+                    : "AWS에 로그인할 방법을 고르세요."}
+              </p>
             )}
             {label && <p>지금 설정: {label}</p>}
             <div className={styles.actions}>
               <button className="btn" type="button" disabled={busy} onClick={openSso}>
                 SSO 로그인
               </button>
-              <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
-                Key 로그인
-              </button>
+              {!ssoOnly && (
+                <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
+                  Key 로그인
+                </button>
+              )}
               {/* 통하지 않게 된 키도 지울 수 있어야 한다. */}
               {method === "key" && (
                 <button className="btn line" type="button" disabled={busy} onClick={() => show("forget")}>

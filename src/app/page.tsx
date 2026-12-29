@@ -2,11 +2,13 @@ import { redirect } from "next/navigation";
 import { getFailures, isUnfinished } from "@/lib/analyses";
 import { analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
+import { envOf, hrefFor } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
-import { ENV, getRecentRuns } from "@/lib/runs";
+import { currentTime, getRecentRuns } from "@/lib/runs";
 import { AnalysisWatch } from "./analysis-watch";
 import { AwsConnection } from "./aws-status";
 import { Brand } from "./brand";
+import { EnvSwitch } from "./env-switch";
 import { Failures } from "./failures";
 import { Lead } from "./lead";
 import { Night } from "./night";
@@ -15,29 +17,30 @@ import { RepoConnection } from "./repo-status";
 // 허용 여부를 확인할 때까지 보여 줄 화면이 없어, 바로 뜨는지 검사하는 대상에서 뺀다.
 export const instant = false;
 
-export default async function Home() {
+export default async function Home({ searchParams }: PageProps<"/">) {
   const user = await getAllowedUser();
   if (!user) redirect("/auth/denied");
 
-  const recent = await getRecentRuns(ENV);
+  const env = envOf((await searchParams).env);
+  const now = currentTime();
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
-  const failures = recent && (await getFailures(ENV, recent.now));
+  const [recent, failures] = await Promise.all([getRecentRuns(env.code, now), getFailures(env.code, now)]);
 
   return (
     <div className="wrap">
       <header className="top">
-        <Brand href="/" />
-        <span className="dim ml-auto">{ENV.toUpperCase()} 환경</span>
+        <Brand href={hrefFor("/", env)} />
+        <EnvSwitch env={env} />
         <RepoConnection />
         {/* `next dev`는 넘긴 값을 통째로 브라우저에 보내므로 시각만 넘긴다. */}
-        <AwsConnection collected={recent && { at: recent.lastCollectedAt, now: recent.now }} />
+        <AwsConnection env={env} collected={recent && { at: recent.lastCollectedAt, now: recent.now }} />
       </header>
       <main>
         <Lead recent={recent} />
         {recent && (
           <Night rows={recent.rows} now={recent.now} lastCollectedAt={recent.lastCollectedAt} />
         )}
-        {recent && <Failures failures={failures} />}
+        {recent && <Failures env={env} failures={failures} />}
         {(await isLocalRequest()) && (
           <AnalysisWatch {...progress} unfinished={failures?.items.filter((item) => isUnfinished(item.analysis)).map(({ id }) => id).join() ?? ""} />
         )}

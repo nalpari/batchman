@@ -5,10 +5,11 @@ import { Suspense } from "react";
 import { getFailure, isUnfinished } from "@/lib/analyses";
 import { analyzeBlock, analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
+import { envOf, hrefFor } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
-import { ENV } from "@/lib/runs";
 import { AnalysisWatch } from "../../analysis-watch";
 import { Brand } from "../../brand";
+import { EnvSwitch } from "../../env-switch";
 import { Cause } from "./cause";
 import { Redo } from "./redo";
 
@@ -17,11 +18,12 @@ export const metadata: Metadata = { title: "실패 상세" };
 // 첫 화면과 같은 이유로 바로 뜨는지 검사하는 대상에서 뺀다.
 export const instant = false;
 
-export default async function RunPage({ params }: PageProps<"/runs/[task]">) {
+export default async function RunPage({ params, searchParams }: PageProps<"/runs/[task]">) {
   if (!(await getAllowedUser())) redirect("/auth/denied");
   const { task } = await params;
+  const env = envOf((await searchParams).env);
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
-  const failure = /^[\w-]{1,64}$/.test(task) ? await getFailure(ENV, task) : null;
+  const failure = /^[\w-]{1,64}$/.test(task) ? await getFailure(env.code, task) : null;
   if (!failure) notFound();
   const blocked = analyzeBlock();
   const local = await isLocalRequest();
@@ -36,11 +38,11 @@ export default async function RunPage({ params }: PageProps<"/runs/[task]">) {
         precedence="default"
       />
       <header className="top">
-        <Brand href="/" />
-        <Link className="dim" href="/">
+        <Brand href={hrefFor("/", env)} />
+        <Link className="dim" href={hrefFor("/", env)}>
           지난 24시간 실행
         </Link>
-        <span className="dim ml-auto">{ENV.toUpperCase()} 환경</span>
+        <EnvSwitch env={env} />
       </header>
       <main>
         {failure === "error" ? (
@@ -53,7 +55,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[task]">) {
               local && (
                 // AWS의 답은 늦을 수 있어 결과가 기다리지 않게 한다.
                 <Suspense>
-                  <Redo task={task} failure={failure} blocked={blocked} />
+                  <Redo env={env} task={task} failure={failure} blocked={blocked} />
                 </Suspense>
               )
             }

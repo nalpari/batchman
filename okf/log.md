@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+* **Update**: 전용 프로필로 SSO 로그인하면 그 환경만 바뀌고 함께 쓰는 선택과 저장한 키는 그대로 두는 것, `AWS_PROFILE`과 같은 전용 프로필도 그 환경의 것으로 보는 것, 연결을 끊었으면 기본 자격 증명으로 넘어가지 않는 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 한 환경이 끝나지 않아도 끝난 환경의 결과를 보이고 다시 수집하는 것과, 수집 요청이 통째로 실패한 이유도 환경마다 남겨 새로 연 화면에 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: 보고 있는 환경에 빠진 것이 있어도 수집 요청이 통째로 실패한 이유를 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: 틀린 계정 번호와 확인 실패를 막는 것, 화면이 신원을 잊는 때, 고치지 않기로 한 한계를 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환하는 동안 머리글을 막는 것을 [실행 기록 수집](development/collector.md)에, `pnpm analyze:try`의 계정 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 전용 프로필을 공통 선택으로 남기지 않는 것, 전용 환경의 SSO 전용 로그인, 계정 번호 대조, 화면에서 신원을 잠깐 다시 쓰는 규칙을 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환할 때의 표시와 나란히 읽기, 고치지 않기로 한 한계를 [실행 기록 수집](development/collector.md)에 반영. [로그인과 접근 확인](development/auth.md)도 맞춤.
+* **Update**: 화면에서 QD, QA, 라이브를 바꾸고 설정한 환경을 모두 수집하고 분석하는 것을 [실행 기록 수집](development/collector.md)에, 환경마다 다른 계정을 쓰는 규칙을 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 환경별 한도와 `--env`를 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 리뷰에서 나온 결함을 고친 것을 [AI 원인 분석](development/ai-analysis.md)에 반영. 소스 가리기는 이름이 값보다 뒤에 오는 줄, `= {` 다음의 여러 줄 값, 점으로 이은 이름(`api.key`)을 가린다. 로그 가리기는 비밀 라벨 뒤 문구에 이어진 값을 `***`로 적고, 가린 글자 수를 원래 글자 기준으로 맞추고, 여러 줄 `Failing row`와 한글 이메일 앞부분을 가린다. CodeCommit 폴더 한도는 읽어 둔 폴더까지 넣어 세고, 한도에 걸려 끝까지 보지 못한 파일은 고르지 않는다. 수정 프롬프트 검사는 "실행해 …", "호출해 …", "배치를 돌려 …"처럼 이어지는 지시를 빼고, "실패한 경우 빈 목록을 돌려주세요"는 통과시킨다.
 
 ## 2026-12-28
