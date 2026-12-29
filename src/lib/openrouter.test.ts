@@ -484,3 +484,17 @@ test("첫 답을 받고 다시 묻기 전에 멈춰도 보낸 것이다", async 
   await expect(ask(cancel.signal)).rejects.toMatchObject({ reason: "interrupted" });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test("가린 값의 별은 그대로 두고 굵게 표시만 푼다", () => {
+  for (const shape of ["**-**", "**.**", "**-********-*****", "***", "010-****-****", "****@*******.***", "**:**", "********************…(143자)"]) {
+    const text = `**원인**은 값 ${shape} 입니다.`;
+    const answer = read({ unknowns: [text], prompt: `${text} 길이를 확인하도록 고쳐 주세요.` })!;
+    expect(answer.unknowns).toEqual([`원인은 값 ${shape} 입니다.`]);
+    expect(answer.prompt).toContain(`원인은 값 ${shape} 입니다.`);
+  }
+  // 표시를 끼워 숨긴 말은 그대로 찾는다.
+  for (const hidden of ["재**실**행하세요.", "재**-**실행하세요.", "재**.**실행하세요.", "배치를 실**행**하세요."]) {
+    expect(read({ unknowns: [hidden] })?.unknowns).toEqual([]);
+    expect(read({ prompt: hidden })?.prompt).toBe(PROMPT_WITHHELD);
+  }
+});

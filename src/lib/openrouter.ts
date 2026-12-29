@@ -139,7 +139,8 @@ const SOURCE_RULES = `
 오류가 난 줄의 앞뒤만 잘라 보낸 것이다. 줄 번호 뒤의 >는 스택에 적힌 줄이다. "***"은 가린 비밀 값이다.
 confirmed에는 받은 소스에서 직접 확인한 사실만 적고, 그 줄을 refs에 적는다. 소스에 보이지 않는 것은 적지 않는다.`;
 
-const clean = (text: string) => text.replace(/\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?!\*)/g, "$1").replaceAll("`", "");
+/** 굵게 표시를 푼다. `**-**`처럼 안에 글자가 없으면 가린 값의 별이라 그대로 둔다. */
+const clean = (text: string) => text.replace(/\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?!\*)/g, (all, body: string) => (/\p{L}/u.test(body) ? body : all)).replaceAll("`", "");
 const plain = (text: string, max: number) => maskSecrets(clean(text.replace(/[\u0000-\u001f\u007f]+/g, " "))).trim().slice(0, max).toWellFormed();
 /** 줄바꿈은 남긴다. */
 const paragraphs = (text: string) =>
