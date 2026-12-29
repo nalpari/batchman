@@ -17,6 +17,8 @@ let home: string;
 let calls: { name: string; body: Record<string, unknown> }[];
 let answer: object;
 let logStatus: number;
+/** STS가 정상으로 답하지 않을 때의 상태와 글. */
+let stsReply: [number, string] | null;
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "batchman-try-"));
@@ -24,6 +26,10 @@ beforeAll(async () => {
     let text = "";
     for await (const chunk of request) text += chunk;
     const name = String(request.headers["x-amz-target"] ?? request.url).split(".").at(-1)!;
+    if (text.includes("GetCallerIdentity")) {
+      if (stsReply) return void response.writeHead(stsReply[0]).end(stsReply[1]);
+      return void response.end(`<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::111111111111:user/x</Arn><UserId>X</UserId><Account>111111111111</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`);
+    }
     calls.push({ name, body: text ? JSON.parse(text) : {} });
     const events = [
       { timestamp: 1, message: message("WARN", "실패: payKey=sample_pay, doc_no=8812, status=500") },
@@ -56,7 +62,7 @@ afterAll(() => {
   rmSync(home, { recursive: true });
 });
 beforeEach(() => {
-  [calls, answer, logStatus] = [[], ANSWER, 200];
+  [calls, answer, logStatus, stsReply] = [[], ANSWER, 200, null];
 });
 
 /** 이 PC의 설정과 로그인을 읽지 않도록 환경을 비우고 시작한다. */
@@ -88,6 +94,7 @@ test.each([
   ["태스크 ID의 모양이 틀림", ["a/b"]],
   ["시각이 틀림", [TASK, "--at", "어제"]],
   ["모르는 옵션", [TASK, "--all"]],
+  ["모르는 환경", [TASK, "--env", "prd"]],
   ["ID가 둘", [TASK, TASK]],
 ])("%s: 사용법만 보이고 아무것도 부르지 않는다", async (_, args) => {
   const { code, out } = await run(args, READY());
@@ -138,6 +145,16 @@ test("저장소를 연결해 뒀으면 보내는 소스, 확인한 점, 수정 �
   }
 }, 20_000);
 
+test("--env로 고른 환경의 설정과 로그 그룹을 쓴다", async () => {
+  const missing = await run([TASK, "--env", "live"], READY());
+  expect(missing.out).toContain("BATCH_LIVE_LOG_GROUP");
+  expect(calls).toEqual([]);
+  const { code, out } = await run([TASK, "--env", "live"], { ...READY(), BATCH_LIVE_CLUSTER: "c", BATCH_LIVE_FAMILY: "f", BATCH_LIVE_CONTAINER: "app", BATCH_LIVE_LOG_GROUP: "live-group" });
+  expect(code).toBe(0);
+  expect(out).toContain("라이브");
+  expect(calls[0].body).toMatchObject({ logGroupName: "live-group" });
+}, 20_000);
+
 test("시각을 주지 않으면 지난 14일에서 찾는다", async () => {
   await run([TASK], READY());
   const { startTime, endTime } = calls[0].body as { startTime: number; endTime: number };
@@ -177,4 +194,37 @@ test("AWS가 거절하면 오류 원문 없이 이유를 알린다", async () =>
   expect(out).toContain("AccessDeniedException");
   expect(out).not.toMatch(/arn:|123456789012/);
   expect(names()).toEqual(["FilterLogEvents"]);
+}, 20_000);
+
+test("정한 계정과 다르면 로그를 읽지 않고, 계정 번호는 찍지 않는다", async () => {
+  const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "222222222222" });
+  expect(code).toBe(1);
+  expect(out).toContain("BATCH_QA_ACCOUNT");
+  expect(out).not.toMatch(/\d{12}(?!\d|[a-f])/);
+  expect(names()).not.toContain("FilterLogEvents");
+  expect((await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "111111111111" })).code).toBe(0);
+}, 20_000);
+
+const refused = (code: string) => `<ErrorResponse><Error><Code>${code}</Code><Message>arn:aws:iam::111111111111:user/x</Message></Error></ErrorResponse>`;
+test.each([
+  ["만료", [403, refused("ExpiredToken")], "로그인이 없거나 풀렸습니다"],
+  ["리전 비활성", [403, refused("RegionDisabledException")], "계정을 확인하지 못했습니다"],
+  ["신원이 없는 200", [200, "<html><body>점검 중</body></html>"], "계정을 확인하지 못했습니다"],
+] as const)("계정을 정했는데 확인하지 못하면 로그를 읽지 않고 멈춘다: %s", async (_, reply, expected) => {
+  stsReply = [...reply];
+  const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "111111111111" });
+  expect(code).toBe(1);
+  expect(out).toContain(expected);
+  expect(out).not.toMatch(/1{12}|arn:/);
+  expect(names()).toEqual([]);
+  // 계정을 정하지 않았으면 전처럼 STS에 묻지 않고 한다.
+  expect((await run([TASK], READY())).code).toBe(0);
+}, 30_000);
+
+test("계정 번호를 틀리게 적었으면 변수 이름만 알리고 멈춘다", async () => {
+  const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "1234-" });
+  expect(code).toBe(1);
+  expect(out).toContain("BATCH_QA_ACCOUNT (12자리 숫자가 아님)");
+  expect(out).not.toContain("1234-");
+  expect(names()).toEqual([]);
 }, 20_000);

@@ -13,8 +13,9 @@ registerHooks({
   },
 });
 
-const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈춘 시각>] [--commit <이미지 태그>]
+const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈춘 시각>] [--commit <이미지 태그>] [--env qd|qa|live]
   예: pnpm analyze:try 0123456789abcdef0123456789abcdef --at 2026-01-02T14:05:07+09:00
+  --env를 빼면 QA의 실행을 봅니다.
   --at을 빼면 지난 14일의 로그에서 찾아 오래 걸릴 수 있습니다.
   저장소를 연결해 뒀으면 코드도 봅니다. --commit을 빼면 기본 브랜치의 최신 커밋을 봅니다.
   한 번 돌릴 때마다 OpenRouter에 실제로 물어 비용이 듭니다.`;
@@ -29,10 +30,10 @@ function stop(text) {
 
 function readArgs() {
   try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { at: { type: "string" }, commit: { type: "string" } } });
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { at: { type: "string" }, commit: { type: "string" }, env: { type: "string", default: "qa" } } });
     const at = values.at === undefined ? null : Date.parse(values.at);
     if (positionals.length !== 1 || !/^[\w-]{1,64}$/.test(positionals[0]) || Number.isNaN(at)) return null;
-    return { id: positionals[0], at, commit: values.commit ?? null };
+    return { id: positionals[0], at, commit: values.commit ?? null, env: values.env };
   } catch {
     return null;
   }
@@ -41,13 +42,14 @@ function readArgs() {
 async function main() {
   const args = readArgs();
   if (!args) return stop(USAGE);
-  const missing = ["AWS_REGION", "BATCH_QA_CLUSTER", "BATCH_QA_FAMILY", "BATCH_QA_CONTAINER", "BATCH_QA_LOG_GROUP"].filter(
-    (name) => !process.env[name]?.trim(),
-  );
-  if (missing.length) return stop(`.env.local에 이 값이 없습니다: ${missing.join(", ")}`);
+  const { accountOf, findEnv, missingVars } = await import("../src/lib/envs.ts");
+  const env = findEnv(args.env);
+  if (!env) return stop(USAGE);
+  const missing = missingVars(env);
+  if (missing.length) return stop(`.env.local에 이 값이 없거나 틀렸습니다: ${missing.join(", ")}`);
 
   const { ANALYZE_LIMIT, connectedSource, readLog } = await import("../src/lib/analyze.ts");
-  const { currentLogin, stateOf } = await import("../src/lib/aws.ts");
+  const { checkAws, currentLogin, stateOf } = await import("../src/lib/aws.ts");
   const { checkKey, diagnose, DiagnoseError } = await import("../src/lib/openrouter.ts");
   const { REPO_KINDS } = await import("../src/lib/repo-client.ts");
   const { sourceText } = await import("../src/lib/source.ts");
@@ -59,15 +61,26 @@ async function main() {
   let events;
   let reader;
   try {
-    const { name, source } = currentLogin();
+    const { name, source, otherAccount } = currentLogin(undefined, env);
     if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
-    console.log("로그를 찾는 중...");
+    if (otherAccount) return stop("이 환경은 다른 AWS 계정이라 Key 로그인으로는 볼 수 없습니다. 화면에서 SSO로 로그인한 뒤 실행하세요.");
+    // 계정을 정했으면 그 계정인 것이 확인됐을 때만 읽는다.
+    const state = accountOf(env) ? await checkAws(source, env) : "connected";
+    if (state !== "connected") {
+      const why = {
+        mismatch: `연결한 AWS 계정이 이 환경에 정한 계정(BATCH_${env.key.toUpperCase()}_ACCOUNT)과 다릅니다. 프로필을 확인하세요.`,
+        disconnected: "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요.",
+        failed: "AWS 계정을 확인하지 못했습니다. 네트워크와 AWS_REGION을 확인하고 다시 하세요.",
+      };
+      return stop(why[state]);
+    }
+    console.log(`${env.name} 로그를 찾는 중...`);
     const stopped = args.at ?? Date.now();
     // 스트림은 끝날 때 찍히는 줄로도 찾을 수 있어, 멈춘 시각을 알면 그 앞 두 시간만 본다.
     const started = stopped - (args.at === null ? 14 * 24 * HOUR : 2 * HOUR);
     const [started_at, stopped_at] = [started, stopped].map((time) => new Date(time).toISOString());
-    reader = connectedSource(source);
-    events = await within(signal, readLog(source, { task_id: args.id, started_at, stopped_at }, signal));
+    reader = connectedSource();
+    events = await within(signal, readLog(env, source, { task_id: args.id, started_at, stopped_at }, signal));
   } catch (error) {
     // 오류 원문에는 계정 번호나 설정값이 들어 있을 수 있어 이름만 찍는다.
     const hint = stateOf(error) === "disconnected" ? "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요." : "권한, 네트워크, 로그 그룹 설정을 확인하세요.";
