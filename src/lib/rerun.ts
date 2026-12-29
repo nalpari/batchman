@@ -202,6 +202,17 @@ function* everyMatch(rule: RegExp, text: string) {
   for (let found; (found = all.exec(text)); all.lastIndex = found.index + 1) yield { found: found[0], before: text.slice(0, found.index), after: text.slice(found.index + found[0].length) };
 }
 
+/**
+ * "빈 목록을 돌려주세요"처럼 코드가 돌려줄 값을 말하는 꼴. 바로 앞의 목적어가 값이라고 아는 말일 때만 본다.
+ * 목적어가 없거나 모르는 말이면 무엇을 돌리라는 것인지 알 수 없어 막는다.
+ */
+const VALUE = "(?:목록|리스트|배열|값|객체|결과|응답|문자열|null|true|false)";
+const RETURNS = new RegExp(`(${VALUE}[을를])돌려(?=주|줘)`, "gi");
+/** "배치 목록", "실패한 목록"은 값이 아니라 다시 돌릴 대상일 수 있다. "배치가 멈추지 않도록 빈 목록"은 아니다. */
+const TARGETS = new RegExp(`(?:배치|잡(?!아|고|으|은|지|는|을|힌)|작업|스케줄|job|batch|task|(?:실패|누락|대상|중단)(?!시|할때|했을때)|밀린|못한|멈춘)[^을를이가면,]{0,8}${VALUE}[을를]$`, "i");
+const withoutReturns = (packed: string) =>
+  packed.replace(RETURNS, (all, object: string, at: number) => (TARGETS.test(packed.slice(0, at) + object) ? all : `${object}반환해`));
+
 /** 프롬프트의 문장 하나에서 걸린 규칙. 설명인지 가리지 않는다. 설명처럼 꾸민 지시를 코딩 AI가 따를 수 있다. */
 function strictRule(sentence: string) {
   const packed = pack(sentence);
@@ -213,7 +224,8 @@ function strictRule(sentence: string) {
     const past = /ed$/i.test(found) && !/\bbe\s+$/i.test(before);
     if (!EN_BEFORE_STRICT.test(before) && (EN_IMPERATIVE.test(before) || (!past && !EN_AFTER.test(after)))) return "다시 실행한다는 말";
   }
-  const unsafe = UNSAFE.find(([, form]) => form.test(packed));
+  const orders = withoutReturns(packed);
+  const unsafe = UNSAFE.find(([, form]) => form.test(orders));
   if (unsafe) return unsafe[0];
   return EN_UNSAFE.some((rule) => [...everyMatch(rule, sentence)].some(({ before }) => !EN_BEFORE_STRICT.test(before))) ? "영어로 위험한 일을 시키는 말" : null;
 }
