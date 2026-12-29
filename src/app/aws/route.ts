@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     case "cancel":
       return Response.json(cancelSso());
     case "key":
-      return Response.json(await loginWithKey(body.accessKeyId, body.secretAccessKey));
+      return Response.json(await loginWithKey(body.accessKeyId, body.secretAccessKey, body.env));
     case "disconnect":
       return Response.json(await disconnect(body));
     case "left":
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     case "repo-off":
       return Response.json(await disconnectRepo(body.id));
     case "redo":
-      return Response.json(await startRedo(body.task));
+      return Response.json(await startRedo(body.task, body.env));
     case "analyzed":
       return Response.json(analyzeProgress());
   }

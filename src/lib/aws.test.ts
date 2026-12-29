@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { checkAws, getAwsStatus } from "./aws";
+import { askRecently, checkAws, currentLogin, forgetAws, getAwsStatus, isSeen } from "./aws";
+import { ENVS } from "./envs";
 import { saveKey, writeChoice } from "./aws-choice";
 
 const { guard } = vi.hoisted(() => ({
@@ -134,6 +135,61 @@ test("화면에서 고른 프로필을 AWS_PROFILE보다 먼저 쓴다", async (
   const ask = answer(IDENTITY);
   expect(await getAwsStatus(ask)).toEqual({ state: "connected", method: "sso", name: "chosen", id: CHOICE });
   expect(ask).toHaveBeenCalledWith({ sso: "chosen" }, expect.any(Function));
+});
+
+const [, QA, LIVE] = ENVS;
+test("환경에 프로필을 따로 두었으면 그 환경에서만 그 프로필을 쓴다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-live");
+  const ask = answer(IDENTITY);
+  expect(await getAwsStatus(ask, LIVE)).toEqual({ state: "connected", method: null, name: "sample-live", ssoOnly: true });
+  expect(ask).toHaveBeenLastCalledWith("sample-live", expect.any(Function));
+  expect(await getAwsStatus(ask, QA)).toMatchObject({ name: "sample-profile" });
+  expect(currentLogin().source).toBe("sample-profile");
+
+  writeChoice({ id: CHOICE, method: "sso", profile: "chosen" });
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ method: "sso", name: "sample-live", id: CHOICE, source: { sso: "sample-live" } });
+  expect(currentLogin(undefined, QA).source).toEqual({ sso: "chosen" });
+  // 어느 환경을 보다가 눌렀든 같은 로그인이다.
+  for (const name of ["sample-live", "chosen"]) expect(isSeen({ method: "sso", name, id: CHOICE })).toBe(true);
+  expect(isSeen({ method: "sso", name: "other", id: CHOICE })).toBe(false);
+  writeChoice({ id: CHOICE, method: "none" });
+  expect(currentLogin(undefined, LIVE)).toMatchObject({ name: null });
+});
+
+test("라이브 프로필로 로그인했어도 다른 환경은 라이브 계정을 읽지 않는다", () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-live");
+  writeChoice({ id: CHOICE, method: "sso", profile: "sample-live" });
+  expect(currentLogin(undefined, QA)).toMatchObject({ method: null, name: "sample-profile", source: "sample-profile" });
+  expect(currentLogin(undefined, LIVE).source).toEqual({ sso: "sample-live" });
+});
+
+test("Key로 로그인했으면 프로필을 따로 둔 환경에는 그 키를 쓰지 않는다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-live");
+  writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
+  const live = currentLogin(undefined, LIVE);
+  expect(live).toMatchObject({ method: "key", otherAccount: true });
+  await expect((live.source as () => Promise<unknown>)()).rejects.toMatchObject({ name: "CredentialsProviderError" });
+  expect(currentLogin(undefined, QA)).not.toHaveProperty("otherAccount");
+});
+
+test("환경에 정한 계정과 다르면 연결됨이라고 하지 않고, 계정 번호는 내보내지 않는다", async () => {
+  vi.stubEnv("BATCH_QA_ACCOUNT", "111111111111");
+  const other = answer({ ...IDENTITY, Account: "222222222222" });
+  const status = await getAwsStatus(other, QA);
+  expect(status?.state).toBe("mismatch");
+  expect(await checkAws("x", QA, other)).toBe("mismatch");
+  expect(JSON.stringify([status, logged])).not.toMatch(/1{12}|2{12}/);
+  expect(await checkAws("x", QA, answer({ ...IDENTITY, Account: "111111111111" }))).toBe("connected");
+  // 정하지 않은 환경은 전처럼 본다.
+  expect(await checkAws("x", LIVE, other)).toBe("connected");
+  expect(await checkAws("x", undefined, other)).toBe("connected");
+  // 틀리게 적었으면 대조를 끄지 않는다. 값은 내보내지 않는다.
+  for (const wrong of ["---", "잘못 적은 값"]) {
+    vi.stubEnv("BATCH_QA_ACCOUNT", wrong);
+    const bad = await getAwsStatus(answer(IDENTITY), QA);
+    expect(bad).toMatchObject({ state: "mismatch", badAccount: true });
+    expect(JSON.stringify(bad)).not.toContain(wrong);
+  }
 });
 
 test.each(["끊음", "깨진 파일"])("연결을 끊었으면 AWS_PROFILE로 되돌아가지 않는다: %s", async (how) => {
@@ -285,6 +341,52 @@ describe("SDK로 확인", () => {
       expect(await getAwsStatus()).toEqual({ state: "connected", method: "sso", name: "sample-profile", id: CHOICE });
       expect(asked).toEqual([expect.stringMatching(/^\/sso\/federation\/credentials/), "/sts/"]);
     });
+  });
+
+  test("전용 프로필도 SSO로 골랐으면 같은 이름의 고정 키를 쓰지 않는다", async () => {
+    // `sample-profile`은 credentials에 고정 키로도 있다.
+    vi.stubEnv("AWS_PROFILE", "sample-role");
+    vi.stubEnv("BATCH_LIVE_PROFILE", "sample-profile");
+    writeChoice({ id: CHOICE, method: "sso" });
+    expect(await getAwsStatus(undefined, LIVE)).toMatchObject({ state: "disconnected", method: "sso", name: "sample-profile" });
+    expect(asked).toEqual([]);
+    // 화면에서 고르지 않았으면 `AWS_PROFILE`처럼 그 프로필이 정한 대로 쓴다.
+    writeChoice(null);
+    expect(await getAwsStatus(undefined, LIVE)).toMatchObject({ state: "connected", method: null, name: "sample-profile" });
+  });
+
+  test("화면은 통한 신원만 잠깐 다시 쓰고, 실패했거나 로그인을 바꾸면 바로 새로 묻는다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    forgetAws();
+    const sts = () => asked.filter((url) => url === "/sts/").length;
+    const look = async (source = "sample-profile") => [await checkAws(source, undefined, askRecently), sts()];
+    first = [[403, "<ErrorResponse><Error><Code>ExpiredToken</Code></Error></ErrorResponse>"]];
+    expect(await look()).toEqual(["disconnected", 1]);
+    expect(await look()).toEqual(["connected", 2]);
+    expect(await look()).toEqual(["connected", 2]);
+    // 같은 신원이라도 계정은 볼 때마다 대조한다.
+    vi.stubEnv("BATCH_QA_ACCOUNT", "222222222222");
+    expect([await checkAws("sample-profile", QA, askRecently), sts()]).toEqual(["mismatch", 2]);
+    // 수집처럼 AWS를 읽기 전의 확인은 다시 쓰지 않는다.
+    expect([await checkAws("sample-profile"), sts()]).toEqual(["connected", 3]);
+    forgetAws();
+    expect(await look()).toEqual(["connected", 4]);
+    vi.setSystemTime(Date.now() + 20_001);
+    expect(await look()).toEqual(["connected", 5]);
+    // 오류는 아니지만 신원이 빠진 답도 기억하지 않는다.
+    for (const broken of ["", "<html><body>점검 중</body></html>", OK.replace(IDENTITY.Arn!, " ")]) {
+      forgetAws();
+      const before = sts();
+      first = [[200, broken]];
+      expect(await look()).toEqual(["failed", before + 1]);
+      expect(await look()).toEqual(["connected", before + 2]);
+    }
+    asked.length = 0;
+    asked.push(...Array(5).fill("/sts/"));
+    // 한 화면에서 한꺼번에 물으면 한 번만 부른다.
+    forgetAws();
+    expect(await Promise.all([look(), look()])).toEqual([["connected", 6], ["connected", 6]]);
+    vi.useRealTimers();
   });
 
   test("입력한 키를 AWS가 거부하면 연결 안 됨", async () => {

@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { AwsStatus } from "@/lib/aws";
-import type { CollectResult } from "@/lib/collect";
+import type { collectFailures, CollectResult } from "@/lib/collect";
+import { type Env, findEnv } from "@/lib/envs";
 import { ask } from "./aws-login";
 import styles from "./aws-status.module.css";
 
@@ -17,6 +18,7 @@ const LATE = MINUTE;
 /** 상태를 확인하지 못했을 때 다시 확인하기까지의 간격. 다 쓰면 탭을 다시 볼 때까지 멈춘다. */
 const RECHECK = [0.5, 1, 2, 5, 10].map((n) => n * MINUTE);
 
+type Settled = Extract<CollectResult, { envs: unknown }>["envs"][number]["result"];
 type Result = Exclude<CollectResult, { pending: true }> | { error: "lost" };
 
 const SKIPPED = {
@@ -25,6 +27,9 @@ const SKIPPED = {
 };
 const ERROR = {
   setup: "수집 설정이 필요합니다.",
+  closed: "이 환경은 앱에서 수집하도록 열려 있지 않습니다.",
+  key: "다른 AWS 계정이라 Key 로그인으로는 수집하지 못합니다.",
+  account: "이 환경에 정한 AWS 계정이 아니어서 수집하지 않았습니다.",
   aws: "AWS 로그인이 풀려 수집하지 못했습니다.",
   unreachable: "AWS에 연결하지 못해 수집하지 못했습니다.",
   denied: "이 AWS 로그인에는 수집할 권한이 없습니다.",
@@ -39,7 +44,7 @@ const ERROR = {
 };
 const count = (n: number) => n.toLocaleString("ko-KR");
 
-function describe(result: Result) {
+function describe(result: Settled | { error: "lost" }) {
   if ("error" in result) return ERROR[result.error];
   if ("skipped" in result) return SKIPPED[result.skipped];
   return [
@@ -71,18 +76,24 @@ const spread = () => Math.random() * SPREAD;
 const nextSlot = (now: number) => (Math.floor(now / SLOT) + 1) * SLOT + spread();
 
 type Props = {
+  /** 보고 있는 환경. 수집은 설정한 환경을 모두 한다. */
+  env: Env["key"];
   state: AwsStatus["state"];
   /** 화면에 보이는 AWS 로그인. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
   login: Pick<AwsStatus, "method" | "name" | "id">;
   /** 수집하기 전에 할 일. `missingSetup()`의 값이다. */
   missing: string[] | "sql" | "closed" | null;
+  /** 지금 수집할 수 있는 환경이 하나라도 있는지. */
+  ready: boolean;
+  /** 마지막 수집에서 실패한 환경. 화면을 새로 열어도 보이게 서버가 준다. */
+  failures: ReturnType<typeof collectFailures>;
   /** 화면을 만들 때 이 PC에서 이미 돌고 있던 수집의 `job`. */
   collecting: string | null;
   /** 마지막 수집 시각과 기준 시각. 실행 기록을 조회하지 못했으면 null. */
   collected: { at: number | null; now: number } | null;
 };
 
-export function Collect({ state, login, missing, collecting, collected }: Props) {
+export function Collect({ env, state, login, missing, ready, failures, collecting, collected }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(collecting !== null);
   const [result, setResult] = useState<Result>();
@@ -96,8 +107,7 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
   const due = useRef(0);
   const recheck = useRef({ tries: 0, at: 0 });
 
-  const connected = state === "connected";
-  const unsure = state === "failed" || !collected;
+  const unsure = (state === "failed" && !ready) || !collected;
 
   /** `auto`이면 건너뛴 이유를 보이지 않는다. 사용자가 누르지 않았기 때문이다. */
   async function follow(body: object, auto: boolean) {
@@ -117,13 +127,14 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
     running.current = false;
     job.current = null;
     // 다른 PC가 하는 중이거나 이 PC의 시계가 빨라 일찍 물었다.
-    if (auto && "skipped" in settled) due.current = Date.now() + settled.retryIn * 1000 + spread();
+    const waits = "envs" in settled ? settled.envs.flatMap(({ result }) => ("skipped" in result ? result.retryIn : [])) : [];
+    if (auto && waits.length) due.current = Date.now() + Math.min(...waits) * 1000 + spread();
     const error = "error" in settled ? settled.error : null;
     // 새 숫자가 올 때까지 "수집 중..."으로 두고 함께 바꾼다.
     startTransition(() => {
       setBusy(false);
       setClock(Date.now());
-      setResult(auto && "skipped" in settled ? undefined : settled);
+      setResult(auto && "envs" in settled ? { envs: settled.envs.filter(({ result }) => !("skipped" in result)) } : settled);
       // 실패해도 일부는 저장됐거나 AWS 로그인이 바뀌었을 수 있어 화면을 새로 받는다.
       // 다른 사람이 수집하는 중이어도 이 PC의 원인 분석은 시작됐을 수 있다.
       if (error !== "lost") router.refresh();
@@ -149,7 +160,7 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
     if (document.hidden || running.current) return MINUTE;
     if (unsure) return checkAgain(now);
     recheck.current = { tries: 0, at: 0 };
-    if (!connected || missing) {
+    if (!ready) {
       due.current = 0;
       return MINUTE;
     }
@@ -175,7 +186,6 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 나타나고 사라질 때만 한다.
   }, []);
 
-  const ready = connected && !missing;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const wake = () => {
@@ -199,16 +209,33 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
 
   // 조회에 실패했다는 것은 제목이 알린다. 위의 타이머만 남겨 다시 확인한다.
   if (!collected) return null;
+  // 보고 있는 환경의 결과는 바로 보이고, 다른 환경은 실패했을 때만 펼쳐 볼 수 있게 알린다.
+  const envs: { env: Env["key"]; result: Settled }[] = result ? ("envs" in result ? result.envs : []) : failures.map(({ env, error }) => ({ env, result: { error } }));
+  const own = result && "error" in result ? result : envs.find((one) => one.env === env)?.result;
+  const others = envs.flatMap(({ env: key, result }) => (key !== env && "error" in result ? [{ name: findEnv(key)!.name, result }] : []));
   return (
     <div className={styles.collect} aria-live="off">
-      {result && !busy && (
-        <p role="status" className={"error" in result ? styles.error : undefined}>
-          {describe(result)}
+      {own && !busy && !missing && (
+        <p role="status" className={"error" in own ? styles.error : undefined}>
+          {describe(own)}
         </p>
       )}
+      {others.length > 0 && !busy && (
+        <details className={styles.help}>
+          <summary className={styles.error}>
+            <u>{others.map(({ name }) => name).join(", ")} 수집 안 됨</u>
+          </summary>
+          <div>
+            {others.map(({ name, result }) => (
+              <p key={name}>
+                {name}: {describe(result)}
+              </p>
+            ))}
+          </div>
+        </details>
+      )}
       <p>{ago(collected.at, Math.max(clock, collected.now))}</p>
-      {connected &&
-        (missing ? (
+      {missing && (
           <details className={styles.help}>
             <summary>
               <u>수집 설정이 필요합니다</u>
@@ -223,7 +250,7 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
                 <p>이 환경은 앱에서 수집하도록 열려 있지 않습니다. 관리자에게 알려 주세요.</p>
               ) : (
                 <>
-                  <p>.env.local에 이 값을 넣고 batchman을 다시 켜세요.</p>
+                  <p>.env.local에 이 값을 넣거나 고치고 batchman을 다시 켜세요.</p>
                   {missing.map((name) => (
                     <code key={name}>{name}</code>
                   ))}
@@ -231,11 +258,12 @@ export function Collect({ state, login, missing, collecting, collected }: Props)
               )}
             </div>
           </details>
-        ) : (
-          <button className="btn line" type="button" disabled={busy} onClick={() => start(false)}>
-            {busy ? "수집 중..." : "지금 수집"}
-          </button>
-        ))}
+      )}
+      {ready && (
+        <button className="btn line" type="button" disabled={busy} onClick={() => start(false)}>
+          {busy ? "수집 중..." : "지금 수집"}
+        </button>
+      )}
     </div>
   );
 }

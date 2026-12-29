@@ -26,7 +26,7 @@ const elements = (node: ReactNode): Any[] =>
   Children.toArray(node).flatMap((child) => (isValidElement(child) ? [child as Any, ...elements((child as Any).props.children)] : []));
 const text = (node: ReactNode): string =>
   Children.toArray(node).map((child) => (isValidElement(child) ? text((child as Any).props.children) : String(child))).join("");
-const draw = (props: Partial<Parameters<typeof RedoButton>[0]> = {}) => ((slots.next = 0), RedoButton({ task: "t1", done: true, running: false, ...props }));
+const draw = (props: Partial<Parameters<typeof RedoButton>[0]> = {}) => ((slots.next = 0), RedoButton({ task: "t1", env: "live", done: true, running: false, ...props }));
 const button = (node: ReactNode) => elements(node).find(({ type }) => type === "button")!;
 
 const sent = vi.fn<(url: string, init: { body: string }) => Promise<Response>>();
@@ -44,7 +44,7 @@ test("누르면 그 실행만 다시 받고 화면을 새로 받는다", async (
   const pressed = button(draw()).props.onClick!();
   expect([button(draw()).props.disabled, text(button(draw()))]).toEqual([true, "다시 받는 중"]);
   await pressed;
-  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "redo", task: "t1" });
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "redo", task: "t1", env: "live" });
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 

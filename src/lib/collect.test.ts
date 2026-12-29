@@ -7,14 +7,19 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { writeChoice } from "./aws-choice";
 import { disconnect } from "./aws-login";
 import * as analyze from "./analyze";
-import { type CollectResult, collectingJob, collectProgress, missingSetup, startCollect, startRedo } from "./collect";
+import { canCollect, collectFailures, type CollectResult, collectingJob, collectProgress, missingSetup, startCollect, startRedo } from "./collect";
+import { ENVS } from "./envs";
+
+const [QD, QA, LIVE] = ENVS;
 
 // AWS와 Supabase의 답만 흉내 내고, 수집기와 두 라이브러리는 실제로 돌린다.
 const ACCOUNT = "123456789012";
 const { fake } = vi.hoisted(() => ({
   fake: {
     state: "connected",
-    credentials: async (): Promise<object> => ({}),
+    states: new Map<unknown, string>(),
+    checked: [] as string[],
+    credentials: (async () => ({})) as (source?: unknown) => Promise<object>,
     getSession: async (): Promise<object> => ({}),
     refresh: vi.fn(),
     environment: {} as object,
@@ -22,8 +27,13 @@ const { fake } = vi.hoisted(() => ({
 }));
 vi.mock("./aws", async (original) => ({
   ...(await original<typeof import("./aws")>()),
-  credentialsFor: () => () => fake.credentials(),
-  checkAws: async () => fake.state,
+  credentialsFor: (source: unknown) => () => fake.credentials(source),
+  // 어느 환경의 계정을 대조하라고 했는지도 남긴다. 환경을 빼면 계정을 대조하지 않는 것이다.
+  checkAws: async (source: unknown, env?: { key: string }) => {
+    const name = typeof source === "object" ? (source as { sso: string }).sso : source;
+    fake.checked.push(`${env?.key} ${name}`);
+    return fake.states.get(name) ?? fake.state;
+  },
 }));
 vi.mock("@napi-rs/keyring", () => ({ Entry: class { getPassword = () => null; } }));
 vi.mock("@/lib/supabase/server", () => ({
@@ -36,6 +46,8 @@ vi.mock("@/lib/supabase/server", () => ({
 type Answer = { status?: number; body?: unknown };
 let awsAnswers: Record<string, Answer>;
 let awsCalls: string[];
+/** 부른 키와 내용에 따라 답을 다르게 할 때 쓴다. */
+let awsFor: ((name: string, key: string | undefined, body: Record<string, unknown>) => Answer | undefined) | undefined;
 let dbAnswers: Record<string, Answer>;
 let dbCalls: { key: string; body: Record<string, unknown>; token: string | null }[];
 let logged: string;
@@ -46,11 +58,13 @@ let server: Server;
 
 beforeAll(async () => {
   server = createServer(async (request, response) => {
+    let text = "";
+    for await (const chunk of request) text += chunk;
     const name = String(request.headers["x-amz-target"]).split(".")[1];
     awsCalls.push(name);
     await beforeAnswer();
-    const { status = 200, body = {} } = awsAnswers[name] ?? {};
-    request.resume();
+    const key = String(request.headers.authorization).match(/Credential=(\w+)/)?.[1];
+    const { status = 200, body = {} } = awsFor?.(name, key, JSON.parse(text)) ?? awsAnswers[name] ?? {};
     response.writeHead(status, { "content-type": "application/x-amz-json-1.1" }).end(JSON.stringify(body));
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -69,6 +83,7 @@ const B = { method: "sso", name: "sample-b", id: "22222222-2222-4222-8222-222222
 const choose = ({ id, method, name }: typeof A | typeof B) => writeChoice({ id, method, profile: name });
 
 beforeEach(() => {
+  for (const key of ["QD", "LIVE"]) for (const name of ["CLUSTER", "FAMILY", "CONTAINER", "LOG_GROUP", "PROFILE", "ACCOUNT"]) vi.stubEnv(`BATCH_${key}_${name}`, undefined);
   globalThis.batchmanCollect = undefined;
   home = mkdtempSync(join(tmpdir(), "batchman-home-"));
   vi.stubEnv("HOME", home);
@@ -77,6 +92,8 @@ beforeEach(() => {
   beforeAnswer = () => {};
   Object.assign(fake, {
     state: "connected",
+    states: new Map(),
+    checked: [],
     credentials: async () => ({ accessKeyId: "AKIAEXAMPLEEXAMPLE00", secretAccessKey: "sample" }),
     getSession: sessionFor(3600),
     environment: { data: { app_collect: true }, error: null },
@@ -94,6 +111,7 @@ beforeEach(() => {
   })) vi.stubEnv(name, value);
 
   awsCalls = [];
+  awsFor = undefined;
   awsAnswers = { ListTasks: { body: { taskArns: [task.taskArn] } }, DescribeTasks: { body: { tasks: [task] } } };
   dbCalls = [];
   dbAnswers = {
@@ -124,8 +142,10 @@ const jobOf = (answer: CollectResult) => ("pending" in answer ? answer.job : exp
 async function settle(answer: CollectResult) {
   const job = jobOf(answer);
   await vi.waitFor(() => expect(collectProgress(job)).not.toHaveProperty("pending"), 5_000);
-  return collectProgress(job);
+  return qaOf(collectProgress(job));
 }
+/** QA만 설정했을 때는 QA의 결과만 본다. */
+const qaOf = (result: CollectResult) => ("envs" in result && result.envs.length === 1 ? result.envs[0].result : result);
 const run = async (auto = false) => settle(await startCollect(auto, A));
 const finished = () => dbCalls.find(({ key }) => key === "POST rpc/finish_collection")?.body;
 const DONE = { p_id: "c1", p_error: null, p_saved: 1, p_restored: 0, p_unread: 0 };
@@ -153,7 +173,7 @@ test("수집이 끝났거나 다른 PC가 수집했으면 원인 분석을 시�
   dbAnswers["POST rpc/start_collection"] = { body: { skipped: "recent", retry_in: 60 } };
   await run();
   expect(start).toHaveBeenCalledTimes(2);
-  expect(start.mock.calls[0][0]).toEqual({ sso: A.name });
+  expect(start.mock.calls[0].slice(0, 2)).toEqual([QA, { sso: A.name }]);
   fake.state = "disconnected";
   await run();
   expect(start).toHaveBeenCalledTimes(2);
@@ -207,17 +227,17 @@ test("토큰이 수집하는 동안 만료될 수 있으면 답하기 전에 갱
 });
 
 test("설정이 없거나 SQL을 실행하지 않았으면 무엇을 채울지 알린다", async () => {
-  expect(await missingSetup()).toBeNull();
+  expect(await missingSetup(QA)).toBeNull();
   fake.environment = { data: { app_collect: false }, error: null };
-  expect(await missingSetup()).toBe("closed");
+  expect(await missingSetup(QA)).toBe("closed");
   // 이전 버전의 SQL만 실행했으면 열이 없다.
   fake.environment = { data: null, error: { code: "42703" } };
-  expect(await missingSetup()).toBe("sql");
+  expect(await missingSetup(QA)).toBe("sql");
   dbAnswers["POST rpc/start_collection"] = { status: 404, body: { code: "PGRST202", message: "" } };
   expect(await run()).toEqual({ error: "setup" });
 
   vi.stubEnv("BATCH_QA_CLUSTER", " ");
-  expect(await missingSetup()).toEqual(["BATCH_QA_CLUSTER"]);
+  expect(await missingSetup(QA)).toEqual(["BATCH_QA_CLUSTER"]);
   expect(await startCollect(false, A)).toEqual({ error: "setup" });
 });
 
@@ -250,7 +270,7 @@ test("자격 증명을 끝없이 기다려도 제한 시간이 지나면 풀리�
   await new Promise((done) => setTimeout(done, 100));
   expect({ aws: awsCalls.length, db: dbCalls.length }).toEqual(before);
   expect(second).toMatchObject({ ok: true });
-  expect(collectProgress(jobOf(first))).toEqual({ error: "timeout" });
+  expect(qaOf(collectProgress(jobOf(first)))).toEqual({ error: "timeout" });
 });
 
 test("토큰을 끝없이 기다려도 답하고 풀린다", async () => {
@@ -289,7 +309,7 @@ test("수집하는 중에 연결을 끊으면 더 읽지도 저장하지도 않�
   const second = await startCollect(false, B);
   expect(jobOf(second)).not.toBe(jobOf(first));
   expect(await settle(second)).toMatchObject({ ok: true });
-  expect(collectProgress(jobOf(first))).toEqual({ error: "cancelled" });
+  expect(qaOf(collectProgress(jobOf(first)))).toEqual({ error: "cancelled" });
   expect(collectProgress("없는 수집")).toEqual({ error: "failed" });
 });
 
@@ -303,28 +323,173 @@ test.each([
 });
 
 test("분석을 다시 받기 전에 설정, AWS 연결, 로그인을 확인하고 사용자의 토큰으로 맡는다", async () => {
-  const redo = vi.spyOn(analyze, "redoAnalyze").mockImplementation(async (_, __, prepare) => {
+  const redo = vi.spyOn(analyze, "redoAnalyze").mockImplementation(async (_, __, ___, prepare) => {
     const ready = await prepare();
     if ("error" in ready) return ready;
     await ready.db.rpc("redo_analysis", {});
     return { ok: true };
   });
-  expect(await startRedo("t1")).toEqual({ ok: true });
-  expect(redo.mock.calls[0].slice(0, 2)).toEqual([{ sso: "sample-a" }, "t1"]);
+  expect(await startRedo("t1", "qa")).toEqual({ ok: true });
+  expect(redo.mock.calls[0].slice(0, 3)).toEqual([QA, { sso: "sample-a" }, "t1"]);
   expect(dbCalls).toEqual([expect.objectContaining({ key: "POST rpc/redo_analysis", token: "Bearer user-token" })]);
   // 곧 만료될 토큰은 응답하기 전에 갱신한다.
   fake.getSession = sessionFor(60);
-  await startRedo("t1");
+  await startRedo("t1", "qa");
   expect(dbCalls[1].token).toBe("Bearer new-token");
   fake.state = "disconnected";
-  expect(await startRedo("t1")).toEqual({ error: "aws" });
+  expect(await startRedo("t1", "qa")).toEqual({ error: "aws" });
   fake.state = "failed";
-  expect(await startRedo("t1")).toEqual({ error: "unreachable" });
+  expect(await startRedo("t1", "qa")).toEqual({ error: "unreachable" });
   redo.mockClear();
-  for (const id of [undefined, 3, "", "a b", "../x", "a".repeat(65)]) expect(await startRedo(id)).toEqual({ error: "failed" });
+  for (const env of [undefined, "prd", "x"]) expect(await startRedo("t1", env)).toEqual({ error: "failed" });
+  for (const id of [undefined, 3, "", "a b", "../x", "a".repeat(65)]) expect(await startRedo(id, "qa")).toEqual({ error: "failed" });
   writeChoice({ id: A.id, method: "none" });
-  expect(await startRedo("t1")).toEqual({ error: "aws" });
+  expect(await startRedo("t1", "qa")).toEqual({ error: "aws" });
   vi.stubEnv("AWS_REGION", "");
-  expect(await startRedo("t1")).toEqual({ error: "setup" });
+  expect(await startRedo("t1", "qa")).toEqual({ error: "setup" });
   expect(redo).not.toHaveBeenCalled();
+});
+
+const setEnv = (key: string, more: Record<string, string> = {}) => {
+  for (const [name, value] of Object.entries({ CLUSTER: "c", FAMILY: "f", CONTAINER: "app", LOG_GROUP: "g", ...more })) vi.stubEnv(`BATCH_${key}_${name}`, value);
+};
+const envsOf = (result: Awaited<ReturnType<typeof run>>) => ("envs" in result ? Object.fromEntries(result.envs.map(({ env, result }) => [env, result])) : expect.fail(JSON.stringify(result)));
+const started = () => dbCalls.filter(({ key }) => key === "POST rpc/start_collection").map(({ body }) => body.p_env).sort();
+
+test("설정한 환경을 모두 수집하고, 라이브는 prd로 남긴다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  const start = vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  expect(envsOf(await run())).toEqual({ qa: { ok: true, saved: 1, restored: 0, unread: 0 }, live: { ok: true, saved: 1, restored: 0, unread: 0 } });
+  expect(started()).toEqual(["prd", "qa"]);
+  // 분석도 환경마다 자기 프로필로 한다.
+  expect(new Map(start.mock.calls.map(([env, source]) => [env.key, source]))).toEqual(new Map([["live", { sso: "sample-live" }], ["qa", { sso: "sample-a" }]]));
+  expect(collectFailures()).toEqual([]);
+  expect(fake.checked.sort()).toEqual(["live sample-live", "qa sample-a"]);
+});
+
+test("한 환경이 실패해도 다른 환경은 수집하고, 어느 환경이 왜 실패했는지 남긴다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  setEnv("QD", { LOG_GROUP: "" });
+  fake.states.set("sample-live", "disconnected");
+  const start = vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  expect(envsOf(await run())).toEqual({ qd: { error: "setup" }, qa: { ok: true, saved: 1, restored: 0, unread: 0 }, live: { error: "aws" } });
+  expect(started()).toEqual(["qa"]);
+  expect(start).toHaveBeenCalledOnce();
+  expect(collectFailures()).toEqual([{ env: "qd", error: "setup" }, { env: "live", error: "aws" }]);
+  // 로그인을 바꾸면 전의 이유는 지난 것이다.
+  await disconnect(A);
+  expect(collectFailures()).toEqual([]);
+});
+
+test("한 환경이 끝나지 않아도 다른 환경의 분석은 바로 시작한다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  const slow = gate();
+  const ready = fake.credentials;
+  let first = true;
+  fake.credentials = async () => (first ? ((first = false), await slow.opened, ready()) : ready());
+  const start = vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  const job = await startCollect(false, A);
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), 5_000);
+  expect(collectProgress(jobOf(job))).toHaveProperty("pending");
+  slow.open();
+  await settle(job);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+test("Key로 로그인했거나 닫힌 환경이면 그 환경만 하지 않는다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  writeChoice({ id: A.id, method: "key", last4: "ABCD" });
+  expect(envsOf(await settle(await startCollect(false, { method: "key", name: "****ABCD", id: A.id })))).toMatchObject({ qa: { ok: true }, live: { error: "key" } });
+  expect(started()).toEqual(["qa"]);
+  choose(A);
+  dbAnswers["POST rpc/start_collection"] = { status: 403, body: { code: "42501", message: "" } };
+  expect(envsOf(await run())).toEqual({ qa: { error: "closed" }, live: { error: "closed" } });
+});
+
+test("QA를 설정하지 않아도 설정한 환경만 수집하고, 아무것도 없으면 알린다", async () => {
+  setEnv("QA", { CLUSTER: "", FAMILY: "", CONTAINER: "", LOG_GROUP: "" });
+  expect(await startCollect(false, A)).toEqual({ error: "setup" });
+  setEnv("QD");
+  const result = collectProgress(jobOf(await startCollect(false, A)));
+  expect(result).toHaveProperty("pending");
+  await vi.waitFor(() => expect(collectingJob()).toBeNull(), 5_000);
+  expect(started()).toEqual(["qd"]);
+});
+
+test("환경마다 지금 수집할 수 있는지 안다", async () => {
+  expect([await canCollect(QA), await canCollect(QD)]).toEqual([true, false]);
+  setEnv("QD");
+  expect(await canCollect(QD)).toBe(true);
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  fake.states.set("sample-live", "failed");
+  expect(await canCollect(LIVE)).toBe(false);
+  fake.environment = { data: { app_collect: false }, error: null };
+  expect(await canCollect(QA)).toBe(false);
+});
+
+test("환경마다 자기 계정으로 자기 클러스터를 읽고 자기 이름으로 저장한다", async () => {
+  setEnv("QD", { CLUSTER: "qd-c" });
+  setEnv("QA", { CLUSTER: "qa-c" });
+  setEnv("LIVE", { CLUSTER: "live-c", PROFILE: "sample-live" });
+  fake.credentials = async (source) => ({ accessKeyId: source === undefined ? "AKIANONE" : typeof source === "object" && (source as { sso: string }).sso === "sample-live" ? "AKIALIVE" : "AKIABASE", secretAccessKey: "x" });
+  awsFor = (name, key, body) => {
+    const id = `${key}-${body.cluster}`;
+    if (name === "ListTasks") return { body: { taskArns: [`arn:aws:ecs:r:${ACCOUNT}:task/c/${id}`] } };
+    return { body: { tasks: [{ ...task, taskArn: (body.tasks as string[])[0] }] } };
+  };
+  vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  await run();
+  const saved = dbCalls.filter(({ key }) => key === "POST runs").flatMap(({ body }) => body as unknown as { env: string; task_id: string }[]);
+  expect(saved.map(({ env, task_id }) => [env, task_id]).sort()).toEqual([["prd", "AKIALIVE-live-c"], ["qa", "AKIABASE-qa-c"], ["qd", "AKIABASE-qd-c"]]);
+});
+
+test("정한 계정과 다른 환경은 시작했다고 남기지도 읽지도 않고, 다른 환경은 수집한다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  fake.states.set("sample-live", "mismatch");
+  const start = vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  expect(envsOf(await run())).toMatchObject({ qa: { ok: true }, live: { error: "account" } });
+  expect(started()).toEqual(["qa"]);
+  expect(start).toHaveBeenCalledOnce();
+  expect(await canCollect(LIVE)).toBe(false);
+  vi.spyOn(analyze, "redoAnalyze").mockImplementation(async (_, __, ___, prepare) => {
+    const ready = await prepare();
+    return "error" in ready ? ready : { ok: true };
+  });
+  fake.checked = [];
+  expect(await startRedo("t1", "live")).toEqual({ error: "account" });
+  await canCollect(LIVE);
+  expect(fake.checked).toEqual(["live sample-live", "live sample-live"]);
+});
+
+test("AWS가 로그인을 거절하면 화면이 전에 확인한 연결됨을 잊고, 권한만 부족하면 그대로 둔다", async () => {
+  const remember = () => void (globalThis.batchmanAwsRecent = new Map([["x", { at: Date.now() }]]));
+  const known = () => globalThis.batchmanAwsRecent!.size;
+  remember();
+  awsAnswers.ListTasks = awsError("AccessDeniedException");
+  expect(await run()).toEqual({ error: "denied" });
+  expect(known()).toBe(1);
+  awsAnswers.ListTasks = awsError("ExpiredTokenException");
+  expect(await run()).toEqual({ error: "aws" });
+  expect(known()).toBe(0);
+
+  vi.spyOn(analyze, "redoAnalyze").mockImplementation(async (_, __, ___, prepare) => {
+    const ready = await prepare();
+    return "error" in ready ? ready : { ok: true };
+  });
+  remember();
+  expect(await startRedo("t1", "qa")).toEqual({ ok: true });
+  expect(known()).toBe(1);
+  fake.state = "disconnected";
+  expect(await startRedo("t1", "qa")).toEqual({ error: "aws" });
+  expect(known()).toBe(0);
+});
+
+test("계정 번호를 틀리게 적은 환경은 AWS에 묻지도 읽지도 않고, 다른 환경은 수집한다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live", ACCOUNT: "---" });
+  vi.spyOn(analyze, "startAnalyze").mockReturnValue();
+  expect(envsOf(await run())).toMatchObject({ qa: { ok: true }, live: { error: "setup" } });
+  expect(fake.checked).toEqual(["qa sample-a"]);
+  expect(await missingSetup(LIVE)).toEqual(["BATCH_LIVE_ACCOUNT (12자리 숫자가 아님)"]);
+  expect(await startRedo("t1", "live")).toEqual({ error: "setup" });
+  expect(await canCollect(LIVE)).toBe(false);
 });

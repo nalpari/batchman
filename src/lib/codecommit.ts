@@ -1,5 +1,5 @@
 import type { CodeCommitClientConfig, File, Folder } from "@aws-sdk/client-codecommit";
-import { NETWORK, silent, stateOf } from "./aws";
+import { forgetAws, NETWORK, silent, stateOf } from "./aws";
 import { isPath, MAX_FILE, pickOne, type RepoClient, RepoError, SKIP } from "./repo-client";
 
 export type CodeCommitRepo = { region: string; name: string };
@@ -26,7 +26,9 @@ function toRepoError(error: unknown) {
   if (name === "RepositoryDoesNotExistException") return new RepoError("notfound");
   if (name === "CommitDoesNotExistException") return new RepoError("empty");
   if (/^AccessDenied|^EncryptionKey/.test(name)) return new RepoError("denied");
-  return new RepoError(stateOf(error) === "disconnected" ? "aws" : "failed");
+  if (stateOf(error) !== "disconnected") return new RepoError("failed");
+  forgetAws();
+  return new RepoError("aws");
 }
 
 /** 한 실행에서 폴더를 이만큼만 본다. 폴더마다 한 번씩 물어야 해서 큰 저장소를 끝까지 볼 수 없다. */

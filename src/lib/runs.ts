@@ -2,19 +2,17 @@ import { createClient } from "@/lib/supabase/server";
 import { endedBefore, toCounts } from "./run-lanes";
 import { summarize } from "./run-summary";
 
-/** 환경 스위치가 생기기 전까지 QA만 본다. */
-export const ENV = "qa";
-
 const DAY = 24 * 60 * 60_000;
 
+/** 화면의 기준 시각. 실행의 끝난 시각이 초 단위라 초 단위로 맞춘다. */
+export const currentTime = () => new Date(Math.floor(Date.now() / 1000) * 1000);
+
 /**
- * 지난 24시간의 실행 기록. 조회에 실패하면 null.
+ * `now`까지 24시간의 실행 기록. 조회에 실패하면 null.
  * 숫자와 도표가 어긋나지 않도록 한 번 조회한 결과로 둘 다 만든다.
  * 로그인한 사람의 권한으로 읽는다. `getAllowedUser()`로 확인한 뒤에 부른다.
  */
-export async function getRecentRuns(env: string) {
-  // 실행의 끝난 시각이 초 단위라 기준 시각도 초 단위로 맞춘다.
-  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+export async function getRecentRuns(env: string, now: Date) {
   const supabase = await createClient();
   const [lanes, environment] = await Promise.all([
     supabase.rpc("run_lanes", {

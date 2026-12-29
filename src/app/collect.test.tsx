@@ -44,9 +44,12 @@ type Props = Parameters<typeof Collect>[0];
 const LOGIN = { method: "sso", name: "sample-a", id: "a" } as const;
 /** 마지막 수집이 지금부터 `minutes`분 전인 화면. */
 const props = (minutes: number | null, more: Partial<Props> = {}): Props => ({
+  env: "qa",
   state: "connected",
   login: LOGIN,
   missing: null,
+  ready: (more.state ?? "connected") === "connected" && !more.missing,
+  failures: [],
   collecting: null,
   collected: { at: minutes === null ? null : Date.now() - minutes * MINUTE, now: Date.now() },
   ...more,
@@ -87,7 +90,8 @@ function hide() {
 
 const sent = vi.fn<(url: string, init: { body: string }) => Promise<Response>>();
 const bodies = () => sent.mock.calls.map(([, { body }]) => JSON.parse(body));
-const OK = { ok: true, saved: 3, restored: 1200, unread: 0 };
+const of = (result: object, env = "qa") => ({ envs: [{ env, result }] });
+const OK = of({ ok: true, saved: 3, restored: 1200, unread: 0 });
 const PENDING = { pending: true, job: "j1" };
 const START = { action: "collect", auto: false, login: LOGIN };
 const AUTO = { ...START, auto: true };
@@ -223,9 +227,9 @@ test("자동 수집이 실패하면 이유를 보이고 다음 때에 다시 한
 });
 
 test.each([
-  ["다른 PC가 수집하는 중이면", { skipped: "running", retryIn: 60 }, 60],
+  ["다른 PC가 수집하는 중이면", of({ skipped: "running", retryIn: 60 }), 60],
   // 시계가 빠른 PC는 데이터베이스의 때가 되기 전에 묻는다.
-  ["이 때에 이미 수집했으면", { skipped: "recent", retryIn: 20 }, 20],
+  ["이 때에 이미 수집했으면", of({ skipped: "recent", retryIn: 20 }), 20],
 ])("%s 알리지 않고 화면만 새로 받고, 서버가 알려 준 뒤에 다시 묻는다", async (_, answer, seconds) => {
   await show(props(5));
   answers(PENDING, answer);
@@ -311,4 +315,52 @@ test("설정이 없으면 버튼 대신 채울 것을 보인다", () => {
   expect(text(draw(props(null, { missing: "sql" })))).toContain("_app_collect.sql");
   expect(text(draw(props(null, { missing: "closed" })))).toContain("열려 있지 않습니다");
   expect(button(props(5, { state: "disconnected" }))).toBeUndefined();
+});
+
+test("보고 있는 환경이 아니어도 실패한 환경과 이유를 보이고, 수집할 환경이 있으면 버튼과 자동 수집을 둔다", async () => {
+  const live = props(5, { env: "live", state: "disconnected", ready: true, failures: [{ env: "qd", error: "closed" }, { env: "live", error: "aws" }] });
+  await show(live);
+  expect(button(live)).toBeDefined();
+  expect(text(draw(live))).toContain("AWS 로그인이 풀려 수집하지 못했습니다.");
+  expect(text(draw(live))).toMatch(/QD\s+수집 안 됨.*QD :\s+이 환경은 앱에서 수집하도록 열려 있지 않습니다/);
+  answers({ envs: [{ env: "qd", result: { error: "aws" } }, { env: "qa", result: { ok: true, saved: 1, restored: 0, unread: 0 } }, { env: "live", result: { ok: true, saved: 7, restored: 0, unread: 0 } }] });
+  await button(live)!.props.onClick!();
+  const shown = text(draw(live));
+  expect(shown).toContain("실행 7건 확인");
+  expect(shown).toMatch(/QD :\s+AWS 로그인이 풀려/);
+  expect(shown).not.toMatch(/실행 1건|열려 있지 않습니다/);
+  const at = autoTimes();
+  await vi.advanceTimersByTimeAsync(6 * MINUTE);
+  expect(at).toEqual(["00:10:00"]);
+});
+
+test("보고 있는 환경의 설정이 빠졌어도 다른 환경은 수집할 수 있다", () => {
+  const value = props(null, { env: "qd", missing: ["BATCH_QD_FAMILY"], ready: true });
+  expect(text(draw(value))).toContain("BATCH_QD_FAMILY");
+  // 무엇이 빠졌는지 이미 보이므로 수집하지 못했다고 또 알리지 않는다.
+  const failed = { ...value, failures: [{ env: "qd" as const, error: "setup" as const }] };
+  expect(text(draw(failed)).match(/수집 설정이 필요합니다/g)).toHaveLength(1);
+  expect(button(value)).toBeDefined();
+});
+
+test("자동 수집을 여러 환경이 건너뛰었으면 가장 이른 때에 다시 묻고 알리지 않는다", async () => {
+  await show(props(5));
+  answers({ envs: [{ env: "qa", result: { skipped: "recent", retryIn: 600 } }, { env: "live", result: { skipped: "running", retryIn: 60 } }] });
+  await vi.advanceTimersByTimeAsync(5 * MINUTE + 1);
+  await show(props(5));
+  expect(text(draw(props(5)))).not.toMatch(/다른 사람|방금 수집해서/);
+  expect(sent).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(62_000);
+  expect(sent).toHaveBeenCalledTimes(2);
+});
+
+test("계정이 달라 멈춘 환경은 그렇게 알린다", () => {
+  const value = props(5, { env: "live", state: "mismatch", ready: true, failures: [{ env: "live", error: "account" }] });
+  expect(text(draw(value))).toContain("이 환경에 정한 AWS 계정이 아니어서 수집하지 않았습니다.");
+});
+
+test("AWS에 연결되지 않았어도 틀린 설정은 이름을 보인다", () => {
+  const value = props(5, { env: "live", state: "mismatch", missing: ["BATCH_LIVE_ACCOUNT (12자리 숫자가 아님)"], ready: false });
+  expect(text(draw(value))).toContain("BATCH_LIVE_ACCOUNT (12자리 숫자가 아님)");
+  expect(button(value)).toBeUndefined();
 });

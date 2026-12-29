@@ -1,39 +1,50 @@
 import { Suspense } from "react";
-import { getAwsStatus } from "@/lib/aws";
+import { askRecently, getAwsStatus } from "@/lib/aws";
 import { ssoProgress } from "@/lib/aws-login";
-import { collectingJob, missingSetup } from "@/lib/collect";
+import { canCollect, collectFailures, collectingJob, missingSetup } from "@/lib/collect";
+import { type Env, ENVS } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
 import { AwsLogin } from "./aws-login";
 import styles from "./aws-status.module.css";
 import { Collect } from "./collect";
 
 /** 마지막 수집 시각과 기준 시각. 조회에 실패했으면 null이다. */
-type Props = { collected: { at: Date | null; now: Date } | null };
+type Props = { env: Env; collected: { at: Date | null; now: Date } | null };
 
-async function Checked({ collected }: Props) {
-  const status = await getAwsStatus();
+async function Checked({ env, collected }: Props) {
+  const [status, setup] = await Promise.all([getAwsStatus(askRecently, env), missingSetup(env)]);
   if (!status) return null;
-  const { state, method, name, id } = status;
+  const { state, method, name, id, badAccount } = status;
+  const missing = state === "connected" || badAccount ? setup : null;
+  // 보고 있는 환경을 수집하지 못해도 다른 환경은 수집한다. 연결을 끊었으면 어느 환경도 하지 않는다.
+  const ready =
+    (state === "connected" && !missing) ||
+    (name !== null && (await Promise.all(ENVS.map((one) => one !== env && canCollect(one)))).includes(true));
   return (
     <>
       <Collect
+        env={env.key}
         state={state}
         login={{ method, name, id }}
-        missing={state === "connected" ? await missingSetup() : null}
+        missing={missing}
+        ready={ready}
+        failures={collectFailures()}
         collecting={collectingJob()}
         collected={collected && { at: collected.at?.getTime() ?? null, now: collected.now.getTime() }}
       />
-      <AwsLogin {...status} pending={"pending" in ssoProgress()} />
+      <AwsLogin env={env.key} {...status} pending={"pending" in ssoProgress()} />
     </>
   );
 }
 
 /** 이 PC에서 켠 앱일 때만 보인다. AWS의 답은 늦을 수 있어 화면의 나머지가 기다리지 않게 한다. */
-export async function AwsConnection({ collected }: Props) {
+export async function AwsConnection({ env, collected }: Props) {
   if (!(await isLocalRequest())) return null;
   return (
     <div role="status" className={styles.bar}>
+      {/* 환경을 바꾸면 새로 확인하는 동안 "AWS 확인 중"을 보인다. key가 없으면 AWS가 답할 때까지 화면이 바뀌지 않는다. */}
       <Suspense
+        key={env.key}
         fallback={
           <span className={styles.status}>
             <i className={styles.off} aria-hidden="true" />
@@ -41,7 +52,7 @@ export async function AwsConnection({ collected }: Props) {
           </span>
         }
       >
-        <Checked collected={collected} />
+        <Checked env={env} collected={collected} />
       </Suspense>
     </div>
   );

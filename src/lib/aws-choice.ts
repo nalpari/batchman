@@ -6,10 +6,11 @@ import { dirname, join } from "node:path";
 /**
  * 화면에서 고른 로그인. 비밀이 아닌 값만 넣는다. `none`은 사용자가 연결을 끊은 것이다.
  * `id`는 고를 때마다 새로 만든다. 저장한 키에도 같은 값을 넣어, 화면에서 본 것과 다른 키를 쓰거나 지우지 않게 한다.
+ * `sso`에 `profile`이 없으면 환경에 따로 둔 프로필로 로그인한 것이다. 다른 환경은 `AWS_PROFILE`을 쓴다.
  * `keyLeft`는 저장한 키가 남아 있거나 남았는지 모르는 것이다. 사용자가 지우라고 할 때까지 둔다.
  */
 export type AwsChoice = { id: string } & (
-  | { method: "sso"; profile: string; keyLeft?: true }
+  | { method: "sso"; profile?: string; keyLeft?: true }
   | { method: "key"; last4: string }
   | { method: "none"; keyLeft?: true }
 );
@@ -46,6 +47,7 @@ export function readChoice(): AwsChoice | null {
     const left = keyLeft === true && { keyLeft };
     if (typeof id === "string" && ID.test(id)) {
       if (method === "none") return { id, method, ...left };
+      if (method === "sso" && profile === undefined) return { id, method, ...left };
       if (method === "sso" && typeof profile === "string" && PROFILE.test(profile)) {
         return { id, method, profile, ...left };
       }
