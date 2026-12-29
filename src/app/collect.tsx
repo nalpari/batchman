@@ -209,13 +209,13 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
 
   // 조회에 실패했다는 것은 제목이 알린다. 위의 타이머만 남겨 다시 확인한다.
   if (!collected) return null;
-  // 보고 있는 환경의 결과는 바로 보이고, 다른 환경은 실패했을 때만 펼쳐 볼 수 있게 알린다.
+  // 보고 있는 환경의 결과는 할 일이 없으면 바로 보이고, 다른 환경은 실패했을 때만 펼쳐 볼 수 있게 알린다. 요청이 통째로 실패했으면 언제나 보인다.
   const envs: { env: Env["key"]; result: Settled }[] = result ? ("envs" in result ? result.envs : []) : failures.map(({ env, error }) => ({ env, result: { error } }));
-  const own = result && "error" in result ? result : envs.find((one) => one.env === env)?.result;
+  const own = result && "error" in result ? result : !missing && envs.find((one) => one.env === env)?.result;
   const others = envs.flatMap(({ env: key, result }) => (key !== env && "error" in result ? [{ name: findEnv(key)!.name, result }] : []));
   return (
     <div className={styles.collect} aria-live="off">
-      {own && !busy && !missing && (
+      {own && !busy && (
         <p role="status" className={"error" in own ? styles.error : undefined}>
           {describe(own)}
         </p>

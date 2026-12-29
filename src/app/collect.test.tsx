@@ -343,6 +343,21 @@ test("보고 있는 환경의 설정이 빠졌어도 다른 환경은 수집할 
   expect(button(value)).toBeDefined();
 });
 
+test.each([
+  ["설정이 빠졌어도", ["BATCH_QD_FAMILY"], "setup", /수집 설정이 필요합니다/g],
+  ["닫혀 있어도", "closed", "closed", /열려 있지 않습니다/g],
+] as const)("보고 있는 환경이 %s 수집 요청이 통째로 실패하면 이유를 보인다", async (_, missing, reason, told) => {
+  const value = props(5, { env: "qd", missing: typeof missing === "string" ? missing : [...missing], ready: true });
+  await show(value);
+  answers({ error: "changed" });
+  await button(value)!.props.onClick!();
+  expect(text(draw(value))).toContain("그사이 AWS 연결이 바뀌어 수집하지 않았습니다.");
+  // 이 환경만의 결과는 할 일로 이미 보이므로 또 알리지 않는다.
+  answers(of({ error: reason }, "qd"));
+  await button(value)!.props.onClick!();
+  expect(text(draw(value)).match(told)).toHaveLength(1);
+});
+
 test("자동 수집을 여러 환경이 건너뛰었으면 가장 이른 때에 다시 묻고 알리지 않는다", async () => {
   await show(props(5));
   answers({ envs: [{ env: "qa", result: { skipped: "recent", retryIn: 600 } }, { env: "live", result: { skipped: "running", retryIn: 60 } }] });
