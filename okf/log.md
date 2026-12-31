@@ -1,5 +1,15 @@
 # Directory Update Log
 
+## 2026-12-31
+
+* **Update**: `start_collection()`이 환경 행을 잠근 뒤 시각을 다시 읽는 것을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: AI 설정을 읽지 못했을 때와 화면이 끊은 요청일 때 저장하지 않는 것, "하던 분석"을 AI에 첫 글을 보낸 때부터로 보는 것, 꺾쇠로 쪼갠 지시를 찾는 것, 로그 스트림 하나가 없어진 실행만 건너뛰는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
+* **Update**: 배치 인자에 든 문구를 판정에 쓰지 않고, 잡의 시작과 완료를 기록 하나씩 세는 것을 [실행 기록 수집](development/collector.md)에 반영.
+* **Update**: 설정 화면과 AI 선택의 리뷰 지적을 고친 것을 반영. 바꾼 항목만 저장하는 것, 막힘을 지금 모델에만 적는 것, 글을 넣기 직전의 확인, Codex의 성공 기준, 꺾쇠 안의 글 검사, 로그를 읽을 수 없는 환경을 쉬게 하는 것, Grok을 `-p -`로 부르는 방법과 남는 위험을 [AI 원인 분석](development/ai-analysis.md)에, 환경을 바꿔도 이어지는 자동 수집과 열렸는지 확인하지 못했을 때를 [실행 기록 수집](development/collector.md)에, `ai-save`가 받는 값을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 전체 리뷰의 지적을 고친 것을 반영. 로그의 판정이 엇갈리면 성공으로 보지 않는 것, 묶음 저장을 막는 값을 빼는 것, 로그를 읽는 한도, 터미널 수집기가 분류한 이유만 남기는 것, 미래의 수집 시각, `start_collection()`의 잠금을 [실행 기록 수집](development/collector.md)에, `AWS_PROFILE`과 같은 프로필도 환경 전용으로 보는 것과 SSO 로그인을 그만두는 때를 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 잘린 GitHub 목록과 저장소 연결의 차례, 다시 받기와 겹친 자동 분석을 [AI 원인 분석](development/ai-analysis.md)에, 서버 로그에 남기는 것과 틀 안에 띄우기를 막는 헤더를 [로그인과 접근 확인](development/auth.md)에 반영.
+* **Update**: 비밀 값이 덜 가려지던 것을 고친 내용을 [AI 원인 분석](development/ai-analysis.md)에 반영. 비밀 값이 끝나는 곳을 정하는 기준, 로그처럼 생긴 줄이 든 여러 줄 값, 라벨 속의 보이지 않는 글자, 시각이 없는 이벤트, 소스에서 이어 쓴 값과 숫자로 적은 값, AI의 답에 적힌 영어 비밀번호, 띄어 쓰거나 한글로 적은 비밀 이름, 어노테이션 다음 줄의 비밀 이름, 여러 줄 글의 뒤나 닫는 줄의 주석에만 있는 비밀 이름, 따옴표가 든 주소의 비밀번호를 다루고, 닫힌 따옴표와 SQL의 자리 표시자, 한 줄 `Failing row` 뒤의 오류 원인을 남기며 남는 한계를 더함.
+* **Update**: OpenRouter를 빼고 PC에 로그인된 Claude, GPT, Gemini, Grok으로 분석하는 것, 프로그램마다 기능을 끄는 방법과 남는 위험, 고른 AI가 막혔을 때의 규칙을 [AI 원인 분석](development/ai-analysis.md)에 반영. 설정 창과 내 계정을 더하고 저장소 연결과 수집 버튼을 옮긴 것을 [AWS 연결 상태와 로그인](development/aws-connection.md), [실행 기록 수집](development/collector.md), [로그인과 접근 확인](development/auth.md), [batchman](projects/batchman.md)에 반영.
+
 ## 2026-12-29
 
 * **Update**: 보고 있는 환경에 빠진 것이 있어도 수집 요청이 통째로 실패한 이유를 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
