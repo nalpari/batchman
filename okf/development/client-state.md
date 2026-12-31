@@ -6,8 +6,8 @@ tags: [development, conventions, zustand, react-context]
 generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-22T02:05:08Z" }
 sources:
   - id: bo-conventions
-    resource: hoka-dev-bo 저장소의 okf/development/coding-conventions.md §14
-    title: hoka-dev-bo 코딩 컨벤션 §14
+    resource: 사내 다른 저장소의 okf/development/coding-conventions.md §14
+    title: 사내 다른 저장소의 코딩 컨벤션 §14
   - id: zustand-nextjs
     resource: https://zustand.docs.pmnd.rs/learn/guides/nextjs.html
     title: Zustand Next.js 가이드
@@ -16,7 +16,7 @@ sources:
     title: Zustand v5 마이그레이션 가이드
 ---
 
-상태를 공유하는 범위로 도구를 고른다. 기준은 hoka-dev-bo와 같다.[^bo-conventions]
+상태를 공유하는 범위로 도구를 고른다. 기준은 사내의 다른 프로젝트와 같다.[^bo-conventions]
 
 # 무엇을 쓸지
 
@@ -116,6 +116,6 @@ export function useFilterStore<T>(selector: (state: FilterState) => T): T {
 }
 ```
 
-[^bo-conventions]: hoka-dev-bo 코딩 컨벤션 §14
+[^bo-conventions]: 사내 다른 저장소의 코딩 컨벤션 §14
 [^zustand-nextjs]: Zustand Next.js 가이드
 [^zustand-v5]: Zustand v5 마이그레이션 가이드
