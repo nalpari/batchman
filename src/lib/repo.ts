@@ -66,6 +66,17 @@ export async function openRepo(repo: Repo, source: Source = currentLogin().sourc
   return openGithub(repo.name, saved.token, check);
 }
 
+declare global {
+  // `aws-login.ts`의 `batchmanAwsWork`와 같은 이유로 전역에 둔다.
+  var batchmanRepoChange: Promise<unknown> | undefined;
+}
+/** 토큰과 파일을 함께 바꾸는 일은 차례로 한다. 겹치면 서로 다른 연결의 것이 남아 토큰을 쓸 수 없다. */
+function inTurn(job: () => Promise<RepoResult>) {
+  const mine = (globalThis.batchmanRepoChange ?? Promise.resolve()).then(job, job);
+  globalThis.batchmanRepoChange = mine;
+  return mine;
+}
+
 const failed = (error: unknown): RepoResult => {
   const reason = error instanceof RepoError ? error.reason : "failed";
   // 오류 원문에는 계정 정보나 토큰이 들어 있을 수 있어 분류한 이름만 남긴다.
@@ -103,24 +114,28 @@ export async function connectRepo(kind: unknown, address: unknown, token: unknow
   } catch (error) {
     return failed(error);
   }
-  if (seen !== connectedRepo()?.id) return { error: "changed" };
-  try {
-    if (repo.kind === "github" && repo.token) (await vaultEntry(TOKEN)).setPassword(JSON.stringify({ id, token: secret }));
-    else if (mayHaveToken()) await dropToken();
-  } catch {
-    return { error: "vault" };
-  }
-  writeState(FILE, repo);
-  return { ok: true };
+  return inTurn(async () => {
+    if (seen !== connectedRepo()?.id) return { error: "changed" };
+    try {
+      if (repo.kind === "github" && repo.token) (await vaultEntry(TOKEN)).setPassword(JSON.stringify({ id, token: secret }));
+      else if (mayHaveToken()) await dropToken();
+    } catch {
+      return { error: "vault" };
+    }
+    writeState(FILE, repo);
+    return { ok: true };
+  });
 }
 
-export async function disconnectRepo(seen: unknown): Promise<RepoResult> {
-  if (seen !== connectedRepo()?.id) return { error: "changed" };
-  try {
-    if (mayHaveToken()) await dropToken();
-  } catch {
-    return { error: "vault" };
-  }
-  rmSync(stateFile(FILE), { force: true });
-  return { ok: true };
+export function disconnectRepo(seen: unknown): Promise<RepoResult> {
+  return inTurn(async () => {
+    if (seen !== connectedRepo()?.id) return { error: "changed" };
+    try {
+      if (mayHaveToken()) await dropToken();
+    } catch {
+      return { error: "vault" };
+    }
+    rmSync(stateFile(FILE), { force: true });
+    return { ok: true };
+  });
 }

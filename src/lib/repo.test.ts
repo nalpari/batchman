@@ -289,3 +289,20 @@ test("연결을 끊거나 바꾸면 이미 연 저장소로도 더 읽지 않는
   await expect(second.read("c".repeat(40), "A.java", signal)).rejects.toMatchObject({ reason: "changed" });
   expect(calls).toEqual([]);
 });
+
+test("동시에 연결하거나 끊어도 토큰과 연결이 어긋나지 않고, 늦은 쪽은 바뀌었다고 알린다", async () => {
+  github((path) => (path.includes("/commits/") ? new Response("c".repeat(40)) : Response.json({ full_name: path.slice("/repos/".length), default_branch: "main" })));
+  const other = `github_pat_${"b2".repeat(20)}`;
+  for (let i = 0; i < 20; i++) {
+    const id = connectedRepo()?.id;
+    const results = await Promise.all([connectRepo("github", "sample-org/one", TOKEN, id), connectRepo("github", "sample-org/two", other, id)]);
+    expect(results).toEqual(expect.arrayContaining([{ ok: true }, { error: "changed" }]));
+    const repo = connectedRepo()!;
+    await expect(openRepo(repo)).resolves.toBeDefined();
+    expect(JSON.parse(vault.items.get("batchman/github-token")!)).toEqual({ id: repo.id, token: "name" in repo && repo.name === "sample-org/one" ? TOKEN : other });
+  }
+  const { id } = connectedRepo()!;
+  const both = await Promise.all([disconnectRepo(id), connectRepo("github", "sample-org/one", TOKEN, id)]);
+  expect(both).toEqual([{ ok: true }, { error: "changed" }]);
+  expect([connectedRepo(), vault.items.size]).toEqual([null, 0]);
+});
