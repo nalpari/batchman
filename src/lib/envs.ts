@@ -28,11 +28,8 @@ export const missingVars = (env: Env) => [
   ...["AWS_REGION", ...varsOf(env)].filter(isBlank),
   ...(accountOf(env) === null ? [`${prefixOf(env)}_ACCOUNT (12자리 숫자가 아님)`] : []),
 ];
-/** 이 환경에만 쓰는 AWS 프로필. 따로 두지 않았거나 `AWS_PROFILE`과 같으면 없다. */
-export function profileOf(env: Env) {
-  const profile = process.env[`${prefixOf(env)}_PROFILE`]?.trim();
-  return profile && profile !== process.env.AWS_PROFILE?.trim() ? profile : undefined;
-}
+/** 이 환경에만 쓰는 AWS 프로필. 따로 두지 않았으면 없다. `AWS_PROFILE`과 같아도 그 환경 전용이다. */
+export const profileOf = (env: Env) => process.env[`${prefixOf(env)}_PROFILE`]?.trim() || undefined;
 /** 이 환경이 있어야 하는 AWS 계정 번호. 정하지 않았으면 없고, 12자리 숫자가 아니면 null이다. 밖으로 내보내지 않는다. */
 export function accountOf(env: Env) {
   const written = process.env[`${prefixOf(env)}_ACCOUNT`]?.trim();

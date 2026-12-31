@@ -40,11 +40,13 @@ test("네 값이 모두 없으면 설정하지 않은 환경이고, 일부만 �
   expect(missingVars(QA)).toEqual(["AWS_REGION"]);
 });
 
-test("환경의 프로필이 비었거나 기본 프로필과 같으면 따로 두지 않은 것으로 본다", () => {
+test("환경의 프로필이 비었으면 따로 두지 않은 것이고, 적었으면 기본 프로필과 같아도 그 환경 전용이다", () => {
   expect(profileOf(LIVE)).toBeUndefined();
   vi.stubEnv("BATCH_LIVE_PROFILE", " sample-live ");
   expect(profileOf(LIVE)).toBe("sample-live");
   vi.stubEnv("BATCH_LIVE_PROFILE", "sample-default");
+  expect(profileOf(LIVE)).toBe("sample-default");
+  vi.stubEnv("BATCH_LIVE_PROFILE", " ");
   expect(profileOf(LIVE)).toBeUndefined();
 });
 

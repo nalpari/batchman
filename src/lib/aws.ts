@@ -1,6 +1,6 @@
 import type { GetCallerIdentityCommandOutput } from "@aws-sdk/client-sts";
 import { getAllowedUser } from "./auth";
-import { type AwsKey, readChoice, savedKey } from "./aws-choice";
+import { type AwsKey, configFilepath, readChoice, savedKey } from "./aws-choice";
 import { accountOf, type Env, ENVS, profileOf } from "./envs";
 import { isLocalRequest } from "./local";
 
@@ -80,7 +80,7 @@ type Providers = typeof import("@aws-sdk/credential-providers");
 /** 고른 로그인으로만 자격 증명을 찾는다. SDK의 기본 체인은 프로필을 못 찾으면 서버에 붙은 역할로 넘어가므로 쓰지 않는다. */
 export function credentialsFor(source: Source, { createCredentialChain, fromEnv, fromIni, fromSSO }: Providers) {
   // 앱을 켠 뒤에 바꾼 설정과 로그인도 읽는다.
-  const options = { ignoreCache: true, logger: silent };
+  const options = { ignoreCache: true, logger: silent, configFilepath: configFilepath() };
   if (typeof source === "function") return source;
   // `fromIni`는 같은 이름의 고정 키가 있으면 SSO보다 먼저 쓴다. SSO를 골랐으면 SSO로만 찾는다.
   if (typeof source === "object") return fromSSO({ profile: source.sso, ...options });

@@ -72,13 +72,19 @@ export function writeState(name: string, value: object) {
 }
 
 /**
+ * SDK에 넘기는 설정 파일의 위치. 정하지 않았으면 SDK가 찾는다.
+ * SDK는 `~/`로 시작하는 `AWS_CONFIG_FILE`을 프로필을 읽을 때만 풀고 SSO 세션을 읽을 때는 풀지 않아 미리 푼다.
+ */
+export const configFilepath = () => process.env.AWS_CONFIG_FILE?.replace(/^~(?=\/)/, () => homedir()) || undefined;
+
+/**
  * `~/.aws/config`에서 `aws sso login`으로 로그인해 바로 쓸 수 있는 프로필. SDK가 읽는 대로 읽는다.
  * 쓰는 함수는 SDK 내부용으로 표시돼 있다. 바뀌면 `aws-login.test.ts`의 목록 테스트가 실패한다.
  */
 export async function ssoProfiles(): Promise<string[]> {
   const { loadSharedConfigFiles, loadSsoSessionData } = await import("@smithy/core/config");
-  const { configFile } = await loadSharedConfigFiles({ ignoreCache: true });
-  const sessions = await loadSsoSessionData();
+  const { configFile } = await loadSharedConfigFiles({ ignoreCache: true, configFilepath: configFilepath() });
+  const sessions = await loadSsoSessionData({ configFilepath: configFilepath() });
   return Object.entries(configFile)
     .filter(([name, profile]) => {
       const session = profile.sso_session ? sessions[profile.sso_session] : profile;

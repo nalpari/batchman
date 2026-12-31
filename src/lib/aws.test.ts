@@ -163,6 +163,15 @@ test("라이브 프로필로 로그인했어도 다른 환경은 라이브 계�
   expect(currentLogin(undefined, LIVE).source).toEqual({ sso: "sample-live" });
 });
 
+test("라이브 프로필이 AWS_PROFILE과 같아도 다른 계정의 로그인으로 라이브를 읽지 않는다", async () => {
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-profile"); // AWS_PROFILE과 같다.
+  expect(currentLogin(null, LIVE)).toMatchObject({ method: null, name: "sample-profile", source: "sample-profile" });
+  expect(currentLogin({ id: CHOICE, method: "sso", profile: "sample-qa" }, LIVE).source).toEqual({ sso: "sample-profile" });
+  expect(currentLogin({ id: CHOICE, method: "sso", profile: "sample-qa" }, QA).source).toEqual({ sso: "sample-qa" });
+  expect(currentLogin({ id: CHOICE, method: "key", last4: "ABCD" }, LIVE)).toMatchObject({ otherAccount: true });
+  expect(await getAwsStatus(answer(IDENTITY), LIVE)).toMatchObject({ ssoOnly: true });
+});
+
 test("Key로 로그인했으면 프로필을 따로 둔 환경에는 그 키를 쓰지 않는다", async () => {
   vi.stubEnv("BATCH_LIVE_PROFILE", "sample-live");
   writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });

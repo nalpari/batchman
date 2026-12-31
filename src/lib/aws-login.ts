@@ -53,19 +53,22 @@ declare global {
 }
 const work = () => (globalThis.batchmanAwsWork ??= { busy: false, result: { ok: true } });
 
-async function exclusive(job: () => Promise<AwsLoginResult>): Promise<AwsLoginResult> {
+/** `settle`은 다음 동작을 받기 전에 결과를 남긴다. */
+async function exclusive(job: () => Promise<AwsLoginResult>, settle?: (result: AwsLoginResult) => void): Promise<AwsLoginResult> {
   const now = work();
   if (now.busy) return { error: "busy" };
   now.busy = true;
+  let result: AwsLoginResult;
   try {
-    return await job();
+    result = await job();
   } catch (error) {
     // 원문에는 키나 계정 정보가 들어 있을 수 있어 이름만 남긴다.
     console.error("AWS 로그인 처리 실패", error instanceof Error ? error.name : "");
-    return { error: "failed" };
-  } finally {
-    now.busy = false;
+    result = { error: "failed" };
   }
+  settle?.(result);
+  now.busy = false;
+  return result;
 }
 
 /** 연결을 끊거나 다른 로그인으로 바꾼다. 전의 로그인으로 하던 수집은 바로 멈춘다. */
@@ -103,16 +106,20 @@ function runSsoLogin(profile: string, sso: NonNullable<Work["sso"]>) {
 /**
  * Key가 아닌 방식으로 바꾸고, 지금까지 쓰던 키를 지운다.
  * 쓰던 키가 맞는지 확인되지 않으면 지우지 않고 `keyLeft`를 남겨 사용자가 화면에서 지우게 한다.
+ * 키를 확인하는 사이에 `sso`를 그만뒀으면 바꾸지 않는다.
  */
 async function leaveKey(
   next: Exclude<AwsChoice, { method: "key" }>,
   before: AwsChoice | null,
+  sso?: Work["sso"],
 ): Promise<AwsLoginResult> {
   const left = { ...next, keyLeft: true } as const;
-  let stored;
+  let stored: Awaited<ReturnType<typeof storedKey>> | undefined;
   try {
     stored = await storedKey();
-  } catch {
+  } catch {}
+  if (sso?.cancelled) return { error: "cancelled" };
+  if (stored === undefined) {
     if (before?.method === "key") return { error: "key-left" };
     // 키가 있는지 모른다. SSO만 쓰는 사람을 막지 않는다.
     switchTo(left);
@@ -154,8 +161,8 @@ export async function startSso(profile: unknown): Promise<AwsLoginResult> {
     // 환경에 따로 둔 프로필은 적지 않는다. 적어 두면 그 설정을 지우거나 바꿨을 때 다른 환경이 그 계정을 읽는다.
     const isOwn = (name?: string) => ENVS.some((env) => profileOf(env) === name);
     const shared = isOwn(profile) ? (before?.method === "sso" && !isOwn(before.profile) ? before.profile : undefined) : profile;
-    return leaveKey({ id: randomUUID(), method: "sso", profile: shared }, before);
-  }).then((result) => {
+    return leaveKey({ id: randomUUID(), method: "sso", profile: shared }, before, sso);
+  }, (result) => {
     now.result = result;
     now.sso = undefined;
   });

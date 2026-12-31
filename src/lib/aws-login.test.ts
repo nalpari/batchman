@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fromSSO } from "@aws-sdk/credential-providers";
 import { readChoice, ssoProfiles, writeChoice } from "./aws-choice";
-import { currentLogin } from "./aws";
+import { credentialsFor, currentLogin } from "./aws";
 import { ENVS } from "./envs";
 import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "./aws-login";
 
@@ -26,6 +26,8 @@ const { fake } = vi.hoisted(() => ({
     /** 선택 파일을 읽는 몇 번째 시도를 실패시킬지. 1부터 센다. */
     failRead: [] as number[],
     reads: 0,
+    /** 키 저장소를 읽을 때 할 일. */
+    onRead: () => {},
   },
 }));
 vi.mock("node:child_process", async (original) => {
@@ -58,6 +60,7 @@ vi.mock("node:fs", async (original) => {
 vi.mock("@napi-rs/keyring", () => ({
   Entry: class {
     getPassword = () => {
+      fake.onRead();
       if (fake.broken.includes("read")) throw new Error("locked");
       return fake.saved;
     };
@@ -122,7 +125,7 @@ beforeEach(() => {
   vi.stubEnv("AWS_CONFIG_FILE", undefined);
   vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", undefined);
   vi.stubEnv("AWS_PROFILE", undefined);
-  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0 });
+  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0, onRead: () => {} });
   globalThis.batchmanAwsWork = undefined;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
@@ -610,4 +613,53 @@ test("프로필을 따로 둔 환경에서는 Key 로그인을 받지 않는다"
 test("그 환경에 정한 계정의 키가 아니면 저장하지 않는다", async () => {
   expect(await loginWithKey(ID, SECRET, "qa", async () => "mismatch")).toEqual({ error: "account" });
   expect([fake.saved, readChoice()]).toEqual([null, null]);
+});
+
+test("라이브 프로필이 AWS_PROFILE과 같아도 라이브에는 Key를 받지 않고, 그 프로필을 다른 환경이 쓰는 선택으로 적지 않는다", async () => {
+  vi.stubEnv("AWS_PROFILE", "sample-old");
+  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+  expect(await loginWithKey(ID, SECRET, "live", async () => "connected")).toEqual({ error: "sso-only" });
+  pickSso();
+  await startSso("sample-old");
+  await finished();
+  expect(readChoice()).toMatchObject({ method: "sso", profile: "sample-sso" });
+});
+
+test("SSO 로그인의 결과는 다음 로그인을 받기 전에 남긴다", async () => {
+  // 잠금이 풀리는 순간의 상태를 적는다. 그때 남기지 않으면 바로 시작한 다음 로그인의 상태를 지운다.
+  let busy = false;
+  const released: unknown[] = [];
+  globalThis.batchmanAwsWork = {
+    result: { error: "failed" },
+    get busy() {
+      return busy;
+    },
+    set busy(value) {
+      if (busy && !value) released.push([this.sso, this.result]);
+      busy = value;
+    },
+  };
+  expect(await loginWithSso()).toEqual({ ok: true });
+  expect(released).toEqual([[undefined, { ok: true }]]);
+});
+
+test("브라우저 로그인이 끝난 뒤 키를 확인하는 사이에 그만두면 로그인을 바꾸지 않는다", async () => {
+  pickKey();
+  fake.onRead = () => void cancelSso();
+  expect(await loginWithSso()).toEqual({ error: "cancelled" });
+  expect(now()).toEqual(KEY_OLD);
+});
+
+test.each(["~/custom/config", undefined])("AWS_CONFIG_FILE이 %s일 때 새로 더한 SSO 세션도 바로 읽고, 고른 프로필로 자격 증명을 찾는다", async (path) => {
+  vi.stubEnv("AWS_CONFIG_FILE", path);
+  const file = path ? join(home, "custom", "config") : join(home, ".aws", "config");
+  mkdirSync(join(home, "custom"));
+  writeFileSync(file, "");
+  expect(await ssoProfiles()).toEqual([]);
+  writeFileSync(file, CONFIG);
+  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  // 세션을 찾았으면 로그인한 적이 없다는 답이 온다.
+  const credentials = credentialsFor({ sso: "sample-sso" }, await import("@aws-sdk/credential-providers"));
+  await expect((credentials as () => Promise<unknown>)()).rejects.toThrow(/SSO session|sso login|expired|token/i);
+  await expect((credentials as () => Promise<unknown>)()).rejects.not.toThrow(/sso-session/);
 });
