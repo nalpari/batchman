@@ -283,3 +283,135 @@ test.each(["'", '"', '{"a":', "a=", "a.", "1,", "주문 ", "<a>", "select ", "(a
     expect(performance.now() - started).toBeLessThan(200);
   },
 );
+
+test.each([
+  // 값 안의 `,키:`나 `;키=`에서 끝나지 않는다.
+  ["password=abc123,오류:실제비밀뒷부분", "password=***"],
+  ["password=p@ss;test:admin-server-order", "password=***"],
+  ["password=p@ss,하늘바다:admin", "password=***"],
+  ["password=p@ss,zxqv=admin", "password=***"],
+  ["password=p@ss,하늘바다token=admin", "password=***"],
+  ["password = 'my;오류:비밀뒷부분'", "password = ***"],
+  ["password = 'my,a=b,secretTail'", "password = ***"],
+  ["password = 'my,status=1,secretTail', status=500", "password = ***, status=500"],
+  [String.raw`password="my\",status=1,secretTail", status=500`, "password=***, status=500"],
+  ["password='my,status=1,secretTail", "password=***"],
+  // 기호 없이 이어 쓴 값의 `=`
+  ["token is secretPart=tailPart", "token is ***"],
+  ["password is admin=myRealPass", "password is ***"],
+  ["password is myBase64Val==", "password is ***"],
+  ["password is passwordTail123", "password is ***"],
+  ["password changed to admin=myRealPass", "password *** to ***"],
+  ["password is invalid, zxqv=admin", "password is invalid, ***"],
+  // 다음 이름표는 그대로 알아본다.
+  ["token expired status=401", "token expired status=401"],
+  ["password=abc, requestId=77, status=500", "password=***, requestId=**, status=500"],
+  ["password=abc, 주문번호: 77", "password=***, 주문번호: **"],
+  ["password=abc, java.lang.IllegalStateException: 실패", "password=***, java.lang.IllegalStateException: 실패"],
+  ["password=abc, SampleException: status=500", "password=***, SampleException: status=500"],
+  ["password=abc, A.java:12", "password=***, A.java:12"],
+])("비밀 값 안에 다음 이름표처럼 생긴 글이 있어도 끝까지 가린다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test("주소의 비밀번호에 @나 /가 있어도 길이가 드러나지 않는다", () => {
+  for (const line of [(v: string) => `https://user:p@ssword${v}@db.example.com/app`, (v: string) => `https://user:pa/ss${v}@db.example.com/app`]) {
+    expect(maskLine(line("1"))).toBe(maskLine(line("1234567890")));
+  }
+});
+
+test.each([
+  [
+    "SQL [select a from t where x = 1]; Caused by: SQL [insert into t values ($$홍길동$$)]",
+    "SQL [select a from t where x = *]; Caused by: SQL [insert into t values ('***')]",
+  ],
+  ["SQL [select a from t where x = 1]; SQL [select a from t where x = 2]; SQL [update t set a = $$가나$$]", "SQL [select a from t where x = *]; SQL [select a from t where x = *]; SQL [update t set a = '**']"],
+])("한 줄에 SQL이 여러 번 나와도 모두 가린다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each(["password=", "password=a,", "password='", "password is ", "password a=b ", "token token ", "://a:", "://a:@", "://a:b@c", "SQL [select a from t where x = 1]; ", "password is a,status=1 ", ",a:", '\\"'])(
+  "비밀 값을 찾는 규칙도 아주 긴 줄에서 금방 끝난다: %j",
+  (part) => {
+    for (const head of ["", "password=", "password is ", "https://a:"]) {
+      const started = performance.now();
+      maskLine(head + part.repeat(2_000_000 / part.length));
+      expect(performance.now() - started).toBeLessThan(200);
+    }
+  },
+);
+
+test.each(["API Key", "API key", "api  key", "API 키", "Access Key", "액세스 키", "접근 키", "시크릿", "시크릿 키", "Secret Key", "secret key", "비밀 키", "비밀키", "개인 키", "private key", "암호화 키", "패스워드", "비번"])("띄어 쓰거나 한글로 적은 비밀 이름도 알아본다: %s", (name) => {
+  for (const value of ["server", "rainbow", "admin1234", "무지개다리"]) {
+    for (const sign of [": ", "=", " = "]) expect(maskLine(`요청 실패 ${name}${sign}${value}, status=500`)).toBe(`요청 실패 ${name}${sign}***, status=500`);
+  }
+});
+
+test.each([
+  "ERROR: duplicate key value violates unique constraint",
+  "기본 키 누락, 외래 키 오류",
+  "비밀번호 무지개다리",
+])("비밀이 아닌 키와 문구는 전과 같다: %s", (line) => {
+  expect(maskLine(line)).toBe(line);
+});
+
+test.each(["access keycloak: abc12", "primary key: abc12", "foreign key: abc12", "Redis key: abc12", "준비번호: abc12", "개인 키워드: abc12", "PIN: abc12"])("비슷하게 생긴 이름은 비밀 이름이 아니다: %s", (line) => {
+  // 비밀 값이면 `***`이고, 다른 값이면 글자 수만큼 별이 남는다.
+  expect(maskLine(line)).toMatch(/: \*{5}$/);
+});
+
+test.each(["api key", "secret ", "private   ", "비밀 키", "api key: ", "access "])("띄어 쓴 이름을 찾아도 아주 긴 줄에서 금방 끝난다: %j", (part) => {
+  const started = performance.now();
+  maskLine(part.repeat(2_000_000 / part.length));
+  expect(performance.now() - started).toBeLessThan(200);
+});
+
+const PSQL = 'nested exception is org.postgresql.util.PSQLException: ERROR: column "nick" does not exist';
+test.each([
+  `PreparedStatementCallback; bad SQL grammar [select id from members where password = ?]; ${PSQL}`,
+  `bad SQL grammar [select id, password from members where id = ? and token = ?]; ${PSQL}`,
+  `bad SQL grammar [insert into members (id, password) values (?, ?)]; ${PSQL}`,
+  "### SQL: update members set token = ? where id = ? ### Cause: org.postgresql.util.PSQLException: ERROR: deadlock detected",
+  'SQL [select id from members where token = ?]; ERROR: relation "members" does not exist',
+])("SQL의 자리 표시자와 비밀 이름의 컬럼은 값이 아니라 뒤의 원인을 남긴다: %s", (line) => {
+  expect(maskLine(line)).toBe(line);
+});
+
+test.each([
+  ['login failed password="hunter" java.net.ConnectException: Connection refused', "login failed password=*** java.net.ConnectException: Connection refused"],
+  ["Connection(password='hunter') failed: timeout", "Connection(password=***) failed: timeout"],
+  ["Login failed with password='hunter'. Connection timeout", "Login failed with password=***. Connection timeout"],
+  ["password='it's,a=b' failed: timeout", "password=*** failed: timeout"],
+  // 값 안의 따옴표에서 끝난 것으로 보지 않는다. 짝이 없는 닫는 따옴표가 뒤에 있으면 거기까지가 값이다.
+  ["password='my' server' failed: timeout", "password=*** failed: timeout"],
+  ["password='my, server failed: timeout", "password=***"],
+  // 따옴표 쌍으로 시작하는 값
+  [`password="a"}=server`, "password=***"],
+  [`password='a'&오류하늘바다`, "password=***"],
+  [`password="" server tail`, "password=***"],
+  [`password="a";server, status=500`, "password=***, status=500"],
+  [`{password="hunter"}, failed: timeout`, "{password=***}, failed: timeout"],
+  [`bad SQL grammar [select id from members where password = 'abc' and id = ?]; ${PSQL}`, `bad SQL grammar [select id from members where password = *** and id = ?]; ${PSQL}`],
+])("닫힌 따옴표 뒤의 원인은 남기고 값은 가린다: %s", (line, expected) => {
+  expect(maskLine(line)).toBe(expected);
+});
+
+test.each([
+  ["### SQL: update members set token = server where id = 1", /server/],
+  ["### SQL: update members set token = ?server where id = 1", /server/],
+  ["### SQL: select a from t where password like 'server'", /server/],
+  ["### SQL: select a from t where password in ('server')", /server/],
+  ["### SQL: select a from t where id = ? ### Cause: user minsu rejected", /minsu/],
+  ["### SQL: update t set token = ? ### Cause: token server", /server/],
+  ["password = ? server", /server/],
+])("SQL에 적힌 진짜 값과 SQL 밖의 값은 계속 가린다: %s", (line, leaked) => {
+  expect(maskLine(line)).not.toMatch(leaked);
+});
+
+test.each(["token = ? ", "select password from t; ", "password='a' ", "' ", "'a' b' ", "### ", "### SQL: update t set token = ? "])("원인을 남기는 규칙도 아주 긴 줄에서 금방 끝난다: %j", (part) => {
+  for (const head of ["", "password='", "### SQL: update t set token = ? where "]) {
+    const started = performance.now();
+    maskLine(head + part.repeat(2_000_000 / part.length));
+    expect(performance.now() - started).toBeLessThan(200);
+  }
+});

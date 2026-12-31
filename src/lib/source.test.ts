@@ -416,3 +416,216 @@ test("GitHub는 여러 커밋을 이어서 봐도 횟수에 걸리지 않는다"
   for (const commit of commits) expect(await read(commit)).toMatchObject({ ref: commit, built: true, excerpts: [{}, {}] });
   vi.unstubAllGlobals();
 });
+
+test.each([
+  [['String password = "part1"', '    + "part2"', '    + "part3"', '    + "part4";', 'String name = "sample";'], ['String password = "***"', '    + "***"', '    + "***"', '    + "***";', 'String name = "sample";']],
+  [['String password = "part1"', "    // 이어짐", '    + "part2"', "    + 123456", '    .concat("part4");', 'String name = "sample";'], ['String password = "***"', "    // 이어짐", '    + "***"', "    + ***", '    .concat("***");', 'String name = "sample";']],
+  [['val password = "part1"', 'val name = "sample"', 'val other = "sample"'], ['val password = "***"', 'val name = "***"', 'val other = "sample"']],
+  [['if ("""MySecret123""".equals(password)) return true;'], ["*** (비밀일 수 있어 줄을 뺌)"]],
+  [['if ("""', "    hidden", '    """.equals(password)) return true;', 'String name = "sample";'], ['if ("""', "*** (비밀일 수 있어 줄을 뺌)", '    """.equals(password)) return true;', 'String name = "sample";']],
+  [['String k = "SuperSecretVal"; // password'], ['String k = "***"; // password']],
+  [['String k = "SuperSecretVal"; /* 비밀번호 */'], ['String k = "***"; /* 비밀번호 */']],
+  [["int k = 123456; // password"], ["int k = ***; // password"]],
+  [["String password = new String(new byte[] { 65, 66, 67, 68 });"], ["String password = new String(new byte[] { ***, ***, ***, *** });"]],
+  [["byte[] SECRET_KEY = {", "    (byte) 0x41, 0x42,", "    67, 68", "};", "int max = 10;"], ["byte[] SECRET_KEY = {", "    (byte) ***, ***,", "    ***, ***", "};", "int max = 10;"]],
+  [["val password = byteArrayOf(65, 66)"], ["val password = byteArrayOf(***, ***)"]],
+  [['connect("https://user:p@ssword@host.example/x");'], ['connect("https://user:***@host.example/x");']],
+  [['connect("https://user:pa/ss@host.example/x");'], ['connect("https://user:***@host.example/x");']],
+  [['connect("https://user:demo-token-a=b@host.example/x");'], ['connect("https://user:***@host.example/x");']],
+  [["int a = 1; // 비밀번호는 supersecret 입니다"], ["int a = 1; // ***"]],
+])("이어 쓴 값, 뒤에 오는 이름, 숫자로 적은 값도 가린다: %j", (lines, masked) => {
+  expect(maskSource(lines)).toEqual(masked);
+});
+
+test.each([
+  "String head = token.substring(0, 10);",
+  "if (token.isExpired()) { retry(3); }",
+  'String text = """select id from sample""";',
+  'connect("http://localhost:8080/a@b");',
+  "int max = 1000; // 최대 건수",
+])("숫자와 여러 줄 글을 더 가려도 고치는 데 필요한 코드는 남긴다: %s", (line) => {
+  expect(maskSource([line])).toEqual([line]);
+});
+
+test.each([
+  ["비밀번호는 supersecret 입니다", "비밀번호는 *** 입니다"],
+  ["비밀번호는 supersecret입니다.", "비밀번호는 ***입니다."],
+  ["비밀번호는 admin 입니다", "비밀번호는 *** 입니다"],
+  ["비밀번호 값은 super-secret! 이며 바꿔야 합니다.", "비밀번호 값은 *** 이며 바꿔야 합니다."],
+  ["DB password는 supersecret으로 설정돼 있습니다.", "DB password는 ***으로 설정돼 있습니다."],
+  ["비밀번호는 a.btoken 입니다", "비밀번호는 *** 입니다"],
+  ["비밀번호는 12345678입니다", "비밀번호는 ***입니다"],
+  ["비밀번호는 supersecret.", "비밀번호는 ***"],
+  ["password is supersecret", "password is ***"],
+  ["https://user:p@ssword@host.example 입니다", "https://user:***@host.example 입니다"],
+])("AI의 글에서 숫자가 없는 비밀 값도 가린다: %s", (text, expected) => {
+  expect(maskSecrets(text)).toBe(expected);
+});
+
+test.each([
+  "비밀번호는 필수입니다.",
+  "비밀번호는 null입니다.",
+  "토큰은 expired 상태입니다.",
+  "토큰은 JWT입니다.",
+  "토큰은 TokenClient에서 발급합니다.",
+  "토큰은 Redis로 관리합니다.",
+  "password는 VARCHAR(100)입니다.",
+  "비밀번호는 DB_PASSWORD로 설정합니다.",
+  "비밀번호는 spring.datasource.password로 설정합니다.",
+  "토큰은 config.getToken()으로 설정합니다.",
+  "password is required",
+  "token is not refreshed",
+  "토큰이 IllegalStateException을 냅니다.",
+  "비밀번호는 8자 이상입니다.",
+])("AI의 정상 문장은 남긴다: %s", (text) => {
+  expect(maskSecrets(text)).toBe(text);
+});
+
+test.each(['"', '"""', "{", "{1,", "Of(", "password=", "password는 a", "password is ", "비밀번호는 `", "://a:", "://a:b@", '"a" // password ', "/*", "a,", "token("])("아주 긴 줄도 금방 끝난다: %j", (part) => {
+  const line = part.repeat(200_000 / part.length);
+  for (const run of [() => maskSource([line, line]), () => maskSecrets(line.slice(0, 20_000))]) {
+    const started = performance.now();
+    run();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
+});
+
+const LABELS = ["API Key", "API key", "api  key", "API 키", "Access Key", "액세스 키", "접근 키", "시크릿", "시크릿 키", "Secret Key", "secret key", "비밀 키", "비밀키", "개인 키", "private key", "암호화 키", "encryption key", "패스워드", "비번"];
+test.each(LABELS)("소스와 AI의 답에서 띄어 쓰거나 한글로 적은 비밀 이름도 알아본다: %s", (name) => {
+  for (const value of ["server", "rainbow", "admin1234", "무지개다리"]) {
+    expect(maskSource([`String x = "${value}"; // ${name}`])).toEqual([`String x = "***"; // ${name}`]);
+    expect(maskSource([`log.info("${name}: ${value}");`])).toEqual([`log.info("${name}: ***");`]);
+    expect(maskSource([`// ${name}: ${value}`])).toEqual(["// ***"]);
+  }
+  for (const value of ["server", "rainbow", "admin1234"]) {
+    expect(maskSecrets(`${name}: ${value}`)).toBe(`${name}: ***`);
+    expect(maskSecrets(`${name}는 ${value} 입니다.`)).toBe(`${name}는 *** 입니다.`);
+  }
+});
+
+test.each([
+  'String x = "sample"; // 중복 키',
+  'String x = "sample"; // 기본 키와 외래 키',
+  'String x = "sample"; // 키 값',
+  'String x = "sample"; // primary key, foreign key',
+  'String x = "sample"; // cache key, Redis key',
+  'String x = "sample"; // access keycloak',
+  'String x = "sample"; // 개인 키워드, 준비번호',
+  'String x = "sample"; // PIN',
+  'log.warn("중복 키: " + id);',
+  'log.warn("duplicate key value violates unique constraint: sample");',
+  'private Key key = load("sample");',
+  'private Key[] keys = load("sample");',
+  "// private Key key = load(sample);",
+])("비밀이 아닌 키는 남긴다: %s", (line) => {
+  expect(maskSource([line])).toEqual([line]);
+});
+
+test.each(["중복 키는 sample 입니다.", "기본 키: order_no", "Redis key는 sample 입니다.", "duplicate key value violates unique constraint", "API 키는 필수입니다.", "시크릿은 null입니다.", "API 키는 application.yml에서 읽습니다."])("AI의 답에서 비밀이 아닌 키와 정상 문장은 남긴다: %s", (text) => {
+  expect(maskSecrets(text)).toBe(text);
+});
+
+test.each([
+  [['@Value("hunter")', "private String password;"], ['@Value("***")', "private String password;"]],
+  [['@Value("${sample.name:hunter}")', "private String password;"], ['@Value("${sample.name:***}")', "private String password;"]],
+  [['@Value("hunter")', "", "// 설명", "@Deprecated", "private String apiKey;"], ['@Value("***")', "", "// 설명", "@Deprecated", "private String apiKey;"]],
+  [['@Value("hunter")', "private String x; // 시크릿"], ['@Value("***")', "private String x; // 시크릿"]],
+  [["@Value(", '    "hunter"', ")", "private String password;"], ["@Value(", '    "***"', ")", "private String password;"]],
+  [["Client(", '    @Value("hunter")', "    String password,", '    @Value("sample")', "    String name) {"], ["Client(", '    @Value("***")', "    String password,", '    @Value("***")', "    String name) {"]],
+  [['@field:Value("hunter")', "lateinit var password: String"], ['@field:Value("***")', "lateinit var password: String"]],
+])("어노테이션 다음 줄에 비밀 이름이 와도 가린다: %j", (lines, masked) => {
+  expect(maskSource(lines)).toEqual(masked);
+});
+
+test.each([
+  [['@Value("${db.pass}")', "private String password;"]],
+  [['@Value("sample")', "private String name;", "private String password;"]],
+  [['@Column(name = "user_no")', "private String password;"]],
+  [['@Query("select t from Sample t")', "Token findOne(String token);"]],
+  [['String x = load("sample");', "private String password;"]],
+])("어노테이션의 설정 이름과 관계없는 줄은 남긴다: %j", (lines) => {
+  expect(maskSource(lines)).toEqual(lines);
+});
+
+test.each(["api key ", "비밀 키", "private Key ", "@A", "@A(", '@A("x")', "secret   "])("이름과 어노테이션을 찾아도 아주 긴 줄에서 금방 끝난다: %j", (part) => {
+  const line = part.repeat(200_000 / part.length);
+  for (const run of [() => maskSource([line, line, "String password;"]), () => maskSecrets(line.slice(0, 20_000)), () => maskSource([...Array(20_000).fill(part), "String password;"])]) {
+    const started = performance.now();
+    run();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
+});
+
+const GONE = "*** (비밀일 수 있어 줄을 뺌)";
+test.each(['"""', "'''"])("여러 줄 글의 뒤나 닫는 줄의 주석에 비밀 이름이 오면 여는 줄부터 닫는 줄까지 값을 가린다: %s", (q) => {
+  const next = 'String name = "sample";';
+  // 값이 여는 줄, 가운데 줄, 닫는 줄에 있을 때
+  expect(maskSource([`if (${q}open`, "  middle", `  close${q}.equals(password)) return;`, next])).toEqual([GONE, GONE, GONE, next]);
+  expect(maskSource([`if (${q}`, `  close${q}.equals(password)) return;`, next])).toEqual([`if (${q}`, GONE, next]);
+  // 닫는 줄에 값이 없으면 닫는 줄은 남긴다.
+  for (const tail of ["; // password", "; /* 비밀번호 */", ".trimIndent() // API Key", ".strip(); // 시크릿", ".equals(password);"]) {
+    expect(maskSource([`String k = ${q}`, "  middle", "", `  ${q}${tail}`])).toEqual([`String k = ${q}`, GONE, "", `  ${q}${tail}`]);
+    expect(maskSource([`String k = ${q}open`, `  close${q}${tail}`]).join()).not.toMatch(/open|close/);
+    expect(maskSource([`String k = ${q}single${q}${tail}`])).toEqual([GONE]);
+  }
+  // 이름이 앞에 있는 모양은 전과 같다.
+  expect(maskSource([`String password = ${q}`, "  middle", `  ${q};`, next])).toEqual([`String password = ${q}`, GONE, `  ${q};`, next]);
+  // 닫히지 않은 글은 뒤에 이름이 나오면 어디까지가 값인지 모른다.
+  expect(maskSource([`String k = ${q}open`, "  middle", "  ; // password"]).join()).not.toMatch(/open|middle/);
+});
+
+test.each([
+  [['String sql = """', "    select id, name", "      from sample", '    """; // 주문 조회', 'String name = "sample";']],
+  [['String sql = """select id', "      from sample", '    where id = 1""".formatted(id);']],
+  [['val body = """', '    {"name": "sample", "count": 1}', '""".trimIndent() // 요청 본문']],
+  [["def sql = '''", "    select id from sample", "'''.stripIndent() // 중복 키 확인"]],
+  [['String sql = """', "    select id", "      from sample"]],
+  [['String sql = """', "    select id from sample", '    """;', "String password = load();"]],
+])("비밀 이름이 없는 여러 줄 글은 남긴다: %j", (lines) => {
+  expect(maskSource(lines)).toEqual(lines);
+});
+
+test.each(['"""', '"""x""" // password ', '""" // password', "'''a", '""".equals(password)', 'x"""'])("여러 줄 글이 많거나 길어도 금방 끝난다: %j", (part) => {
+  for (const lines of [Array(20_000).fill(part), ['a = """', ...Array(20_000).fill("password x"), '"""; // password'], ['a = """', part.repeat(200_000 / part.length), '"""; // password']]) {
+    const started = performance.now();
+    maskSource(lines);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
+});
+
+test.each([
+  [`connect("https://user:p'ss@host.example/x");`, 'connect("https://user:***@host.example/x");'],
+  [`connect('https://user:p"ss@host.example/x');`, "connect('https://user:***@host.example/x');"],
+  [String.raw`connect("https://user:p\"s',s@host.example/x");`, 'connect("https://user:***@host.example/x");'],
+  [`connect("https://user:12'ss@host.example/x");`, 'connect("https://user:***@host.example/x");'],
+  [`// https://user:p'ss@host.example/x`, "// https://user:***@host.example/x"],
+  [`// 'https://user:p'ss@host.example/x'`, "// 'https://user:***@host.example/x'"],
+  [`call("https://user:p'ss@host.example","a@b.example");`, `call("https://user:***@host.example","a@b.example");`],
+  [`call("http://host:name","https://user:p'ss@host.example");`, `call("http://host:name","https://user:***@host.example");`],
+])("주소의 비밀번호에 따옴표가 있어도 가리고, 감싼 따옴표에서 끝낸다: %s", (line, expected) => {
+  expect(maskSource([line])).toEqual([expected]);
+});
+
+test.each([`call("http://host:name","a@b.example");`, `call("http://host:8080","a@b.example");`, `call('http://host:8080/x', 'a@b.example');`])("주소와 따로 적은 이메일은 남긴다: %s", (line) => {
+  expect(maskSource([line])).toEqual([line]);
+});
+
+test.each([
+  ["https://user:p'ss@host.example 입니다", "https://user:***@host.example 입니다"],
+  [`원인은 https://user:p"s,s'x@host.example/app 접속 실패입니다.`, "원인은 https://user:***@host.example/app 접속 실패입니다."],
+  [`"https://user:p'ss@host.example"에서 실패합니다.`, `"https://user:***@host.example"에서 실패합니다.`],
+  [`"https://user:pass"@host.example" 확인`, `"https://user:***@host.example" 확인`],
+  [`"https://user:p"가ss@host.example" 확인`, `"https://user:***@host.example" 확인`],
+  [`'https://user:p'ss@host.example', 다시 확인`, "'https://user:***@host.example', 다시 확인"],
+])("AI의 답에서도 주소의 비밀번호에 든 따옴표를 구분한다: %s", (text, expected) => {
+  expect(maskSecrets(text)).toBe(expected);
+});
+
+test.each([`"://a:`, `"://a:"`, `'://a:x",`, `://a:'@`, `"x://a:b","`])("따옴표가 든 주소가 많아도 금방 끝난다: %j", (part) => {
+  const line = part.repeat(200_000 / part.length);
+  for (const run of [() => maskSource([line, `// ${line}`]), () => maskSecrets(line.slice(0, 20_000))]) {
+    const started = performance.now();
+    run();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
+});

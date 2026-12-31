@@ -34,9 +34,14 @@ const phone = (value: string) => {
   return head + stars(value.slice(head.length));
 };
 
-/** 비밀 값의 이름. `source.ts`도 쓴다. */
-export const SECRET =
+/** 띄어 쓰거나 한글로 적은 비밀의 이름. "중복 키", "cache key", "access keycloak", "개인 키워드"는 아니다. */
+const SPACED =
+  "(?:api|access|private|secret|payment|client|encryption|signing|master)\\s{1,3}(?:keys?(?![a-z])|키(?!워드|보드|오스크|패드))|(?:api|(?:액|엑)세스|접근|시크릿|비밀|개인|암호화|서명)\\s?키(?!워드|보드|오스크|패드)|시크릿|패스워드|비번(?!호)";
+/** 기호 없이 값이 이어질 때 보는 이름. 여기에 `SPACED`를 넣으면 "Access Key Id you provided" 같은 문구가 가려진다. */
+const PLAIN_SECRET =
   "pass(?:word|wd|phrase)?|pwd|secret(?:[_.-]?key)?|token|credentials?|authorization|cookie|session[_.-]?id|signature|(?:api|access|private|payment|pay|client)[_.-]?(?:key|secret)|비밀번호|암호|토큰|인증\\s?(?:키|번호)|결제\\s?키|서명";
+/** 비밀 값의 이름. `source.ts`와 `trim-log.ts`도 쓴다. */
+export const SECRET = `${SPACED}|${PLAIN_SECRET}`;
 /** 비밀 라벨 뒤에 와도 되는 낱말. "token expired"처럼 정해진 문구다. */
 const SECRET_WORD =
   /^(?:is|was|has|not|no|expired?|invalid|missing|mismatch(?:ed)?|required|must|cannot|does|did|failed|failure|error|type|validation|encoder|manager|provider|and|or|for|from|in|at|of|to|store|null)$/i;
@@ -81,7 +86,7 @@ const SELECT = String.raw`select\s+(?:distinct\s+)?(?:\*|${ITEM}(?:\s*,\s*${ITEM
 /** "Failed to select member … from cache" 같은 문장은 SQL이 아니다. 모양이 분명할 때만 SQL로 본다. */
 const SQL = new RegExp(
   [
-    String.raw`###\s*SQL:\s*|(?:Hibernate|Preparing):\s*|\bSQL\s*\[(?=\s*(?:select|insert|update|delete|with|merge|call)\b)`,
+    String.raw`###\s*SQL:\s*|(?:Hibernate|Preparing):\s*|\bSQL(?:\s+grammar)?\s*\[(?=\s*(?:select|insert|update|delete|with|merge|call)\b)`,
     String.raw`\binsert\s+into\s+[\w."]+\s*(?:as\s+\w+\s*)?(?:\(|values\b|select\b)`,
     String.raw`\bupdate\s+[\w."]+\s+(?:(?:as\s+)?\w+\s+)?set\s+[\w."]+\s*=`,
     String.raw`\bdelete\s+from\s+[\w."]+(?:\s+where\b|\s*$)`,
@@ -95,7 +100,38 @@ const SQL_VALUE = /^(?:null|true|false|current_\w+|now|default|select|any|all|ex
 const SQL_NEXT =
   /^(?:and|or|not|in|is|like|ilike|between|on|using|where|from|as|set|values|returning|order|group|by|having|limit|offset|union|all|select|join|left|right|inner|outer|full|cross|when|then|else|end|asc|desc|nulls|for|update|do|with|over|fetch|next|rows|only|escape|collate)$/i;
 
-export const findSql = (text: string) => text.search(SQL);
+/** `from`부터 SQL이 시작하는 자리. 줄의 처음은 언제나 글 전체의 처음이다. */
+export function findSql(text: string, from = 0) {
+  const pattern = new RegExp(SQL, "gi");
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.index ?? -1;
+}
+
+/** SQL의 자리 표시자. 비밀 값이 아니다. */
+const PLACEHOLDER = String.raw`\?(?=$|[\s,;)\]])`;
+/** SQL에서 컬럼 이름 바로 뒤에 오는 말. 값이 올 수 있는 `like`나 `in`은 넣지 않는다. */
+const SQL_AFTER_COLUMN = /^(?:from|and|or|where|order|group|asc|desc|is|as|limit)$/i;
+/** SQL인 자리와 아닌 자리를 나눠 바꾼다. */
+function splitSql(text: string, change: (part: string, sql: boolean) => string) {
+  const same = (part: string) => part;
+  let out = "";
+  let from = 0;
+  for (let sql; (sql = findSql(text, from)) >= 0; ) {
+    const end = sql + maskSql(text.slice(sql), { put: same, hide: same, hidePhone: same })[1];
+    out += change(text.slice(from, sql), false) + change(text.slice(sql, end), true);
+    from = end;
+  }
+  return out + change(text.slice(from), false);
+}
+
+/** 눈에 보이지 않거나 모양만 다른 글자를 없앤다. `trim-log.ts`도 라벨을 찾기 전에 쓴다. 두 곳이 같은 글을 봐야 한다. */
+export const plainText = (text: string) =>
+  text
+    .replace(/[\ue000-\uf8ff]/g, "")
+    .normalize("NFC")
+    // 전각 글자처럼 한 글자로 바뀌는 것만 바꾼다. `…`→`...`처럼 늘어나는 글자는 두어 가린 글자 수가 원래와 같게 한다.
+    .replace(/[^\x00-\x7f가-힣]/gu, (letter) => (letter.normalize("NFKC").length === 1 ? letter.normalize("NFKC") : letter))
+    .replace(/\p{Cf}/gu, "");
 
 /** 앞에 무엇의 이름인지 적힌 식별자. 테이블과 컬럼은 어떤 이름이든 남기고, 나머지는 아는 낱말로 된 것만 남긴다. */
 const NAMED =
@@ -145,36 +181,33 @@ export function maskLine(line: string, more = 0) {
   const SLOT = "[\ue000-\uf8ff]";
 
   const cut = Math.max(0, line.length - MAX_LINE) + more;
-  let text = line
-    .slice(0, MAX_LINE)
-    .replace(/[\ue000-\uf8ff]/g, "")
-    .normalize("NFC")
-    // 전각 글자처럼 한 글자로 바뀌는 것만 바꾼다. `…`→`...`처럼 늘어나는 글자는 두어 가린 글자 수가 원래와 같게 한다.
-    .replace(/[^\x00-\x7f가-힣]/gu, (letter) => (letter.normalize("NFKC").length === 1 ? letter.normalize("NFKC") : letter))
-    .replace(/\p{Cf}/gu, "")
-    .slice(0, MAX_LINE);
+  let text = plainText(line.slice(0, MAX_LINE)).slice(0, MAX_LINE);
   if (cut) text += CUT;
 
-  // 1. 비밀 값. 라벨 뒤는 쉼표나 &로 나뉜 다음 `키=`가 나올 때까지 모두 가린다.
+  // 1. 비밀 값. 라벨 뒤는 쉼표나 &로 나뉜 다음 이름표가 나올 때까지 모두 가린다.
   text = text
     .replace(/-----BEGIN[^]*|-----END[^]*/g, secret)
     .replace(/\beyJ[\w-]{4,}[\w.-]*/g, secret)
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{8,}|\b(?:sk|pk|rk|ck|gh[a-z]|xox[a-z])[-_][\w-]{8,}/g, secret)
     .replace(/\b(Bearer|Basic)\s+[^\s,;"'\])]+/gi, secret)
     .replace(/(?<![\w%+=&.-])[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*%[0-9A-Fa-f]{2}[\w%+=&.-]*/g, (all) => (new RegExp(SECRET, "i").test(all) ? secret() : hide(all)))
-    .replace(/(:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/g, (_, user) => user + secret())
-    .replace(
-      new RegExp(String.raw`((?:${SECRET})["'\]]?\s*[=:]\s*)([^]+?)(?=[,;&]\s*["']?[\w가-힣.-]{1,40}["']?\s*[=:]|$)`, "gi"),
-      (all, label, value) => (/^null\s*[)\]}.]*$/.test(value) ? all : label + secret()),
-    )
-    .replace(
-      new RegExp(String.raw`((?:${SECRET})${PARTICLE}\s*)(\[[^\]]*\]?|\([^)]*\)?|"[^"]*"?|'[^']*'?|(?<=\s)[!-~]+)((?:[ \t]+(?!${SECRET})[!-<>-~]+)*)`, "gi"),
+    // 비밀번호에도 `@`나 `/`가 온다. 포트 뒤의 경로는 비밀번호가 아니다.
+    .replace(/(:\/\/[^\s/:@]*:)(?!\d{1,5}(?:[/?#]|$))\S+(?=@)/g, (_, user) => user + secret());
+  text = splitSql(maskSecretPairs(text, secret), (part, sql) =>
+    part.replace(
+      new RegExp(String.raw`((?!(?:${SPACED})["'\]]?\s*[=:])(?:${PLAIN_SECRET})${PARTICLE}\s*)(\[[^\]]*\]?|\([^)]*\)?|"[^"]*"?|'[^']*'?|(?<=\s)(?![=:]\s*(?:${SLOT}|${PLACEHOLDER}))[!-~]+)((?:[ \t]+(?!(?:${PLAIN_SECRET})["'\])]*[,.:;=]*(?:\s|$|${SLOT}))[!-~]+)*)`, "gi"),
       // "password is hunter2"처럼 문구 뒤에 값이 오기도 한다. 뒤의 규칙이 글자마다 가릴 낱말은 여기서 길이까지 숨긴다.
-      (_, label, value, rest: string) =>
-        label +
-        (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? value : secret()) +
-        rest.replace(/[!-~]+/g, (word, at: number) => (isPhrase(word, label + value + rest.slice(0, at), rest.slice(at + word.length)) ? word : secret())),
-    );
+      (all, label, value, rest: string, start: number, whole: string) =>
+        // `select password from …`의 `password`는 컬럼 이름이다. SQL의 값은 뒤에서 가린다.
+        sql && SQL_AFTER_COLUMN.test(value)
+          ? all
+          : label +
+            (SECRET_WORD.test(value.replace(/[,.:;]+$/, "")) ? value : secret()) +
+            rest.replace(/[!-~]+(?:[ \t]+=[ \t]+[!-~]+)?/g, (word, at: number) =>
+              isPhrase(word, label + value + rest.slice(0, at), rest.slice(at + word.length) + whole.slice(start + all.length)) ? word : secret(),
+            ),
+    ),
+  );
 
   // 2. 요청과 응답 본문. 시작한 곳부터 줄 끝까지 모두 뺀다.
   text = text
@@ -267,8 +300,66 @@ export function maskLine(line: string, more = 0) {
   return cut ? `${masked} …(뒷부분 생략)` : masked;
 }
 
+/** 비밀 라벨 뒤의 값이 끝나고 다음 이름표가 시작하는지. 비밀번호의 일부일 수 있어 아는 이름만 이름표로 본다. */
+const isNextLabel = (key: string, sign: string, rest: string) =>
+  new RegExp(`^(?:${SECRET})$`, "i").test(key) ||
+  // 예외의 종류와 소스 위치는 이름표가 아니어도 남겨야 원인을 안다.
+  (sign === ":" && /^(?:[a-z]\w*\.)*[A-Z]\w*(?:Exception|Error)$|^[A-Z]\w*\.(?:java|kt|groovy|scala)$/.test(key)) ||
+  ((sign === "=" || isField(key, kindOf(key), rest)) && (kindOf(key) !== undefined || CODE_KEY.test(key) || knownShare(key) === 1));
+
+/** 따옴표로 시작한 값의 길이. 닫히지 않으면 0. 뒤에 짝이 없는 닫는 따옴표가 또 있으면 앞의 것은 값의 일부다. */
+function quotedLength(text: string) {
+  const quote = text[0];
+  let end = 0;
+  for (let i = 1; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] !== quote) continue;
+    else if (/^(?:$|[\s,;&)\]}|.])/.test(text.slice(i + 1, i + 2))) end = i + 1;
+    else if (end && /[\s=:,([{]/.test(text[i - 1])) break; // 다른 값이 시작한다.
+  }
+  return end;
+}
+
+/** `password=…`의 값을 가린다. 따옴표가 분명히 닫히면 거기까지, 아니면 다음 이름표까지다. */
+function maskSecretPairs(text: string, secret: () => string) {
+  const label = new RegExp(String.raw`(?:${SECRET})["'\]]?\s*[=:]\s*`, "gi");
+  const placeholder = new RegExp(`^${PLACEHOLDER}`);
+  const sql = findSql(text);
+  let out = "";
+  let from = 0;
+  for (let found; (found = label.exec(text)); ) {
+    const start = found.index + found[0].length;
+    if (start === text.length) break;
+    if (sql >= 0 && sql < start && placeholder.test(text.slice(start, start + 2))) continue;
+    const quote = /["']/.test(text[start]);
+    const length = quote ? quotedLength(text.slice(start)) : 0;
+    // `"a"}=b`나 `"" b`처럼 따옴표 쌍으로 시작했을 뿐인 값도 있어, 뒤에서 말이 끊길 때만 닫힌 것으로 본다.
+    const closed = length > 2 && /^[,;&)\]}|.]*(?:\s|$|(?<=,)["'])/.test(text.slice(start + length));
+    let end = closed ? start + length : text.length;
+    const next = /[,;&]\s*["']?([\w가-힣.-]{1,40})["']?\s*([=:])/g;
+    next.lastIndex = !quote ? start + 1 : length ? start + length : text.length;
+    for (let one; !closed && (one = next.exec(text)); next.lastIndex = one.index + 1) {
+      if (!isNextLabel(one[1], one[2], text.slice(next.lastIndex))) continue;
+      end = one.index;
+      break;
+    }
+    const value = text.slice(start, end);
+    out += text.slice(from, start) + (/^null\s*[)\]}.]*$/.test(value) ? value : secret());
+    from = label.lastIndex = end;
+  }
+  return out + text.slice(from);
+}
+
 /** 비밀 라벨 뒤에 이어진 낱말이 뒤의 규칙도 남길 문구인지. */
-const isPhrase = (word: string, before: string, after: string) => {
+const isPhrase = (word: string, before: string, after: string): boolean => {
+  const equal = word.indexOf("=");
+  if (equal >= 0 && word !== "=") {
+    // `invalid,userId=a`는 쉼표에서 나눠 본다. "password is admin=x"의 `admin=`은 이름표가 아니라 비밀번호의 앞부분이다.
+    const at = word.slice(0, equal).search(/[,;&][^,;&]*$/) + 1;
+    const key = (word.slice(at) + after).match(/^["'([{]*([\w.-]{1,40})["']?\s*=(?!=)\s*(?=\S)/)?.[1];
+    if (!key || !isNextLabel(key, "=", "")) return false;
+    return at > 0 ? isPhrase(word.slice(0, at), before, word.slice(at)) : !/\b(?:is|was|are|be|to|as|not|expected|actual|got)[:,]?\s*$/i.test(before) || /,\s*$/.test(before);
+  }
   const bare = word.replace(/^[("'[]+|[)\]"',.:;!?]+$/g, "");
   return !bare || IS_TIME.test(bare) || /^\d\d:\d\d/.test(bare) || token(bare, before, after, { put: (text) => text, hide: () => "" }) === bare;
 };
@@ -351,15 +442,17 @@ function safeLength(key: string, before: string, rest: string, kind: Kind | unde
 function maskPairs(text: string, marks: Marks) {
   const { put, hide, hidePhone } = marks;
   const pair = /(?<![\w가-힣.-])(["']?)([\w가-힣][\w가-힣.-]*)\1(\s*=(?![=>])\s*|\s*:(?![:/])\s*)/g;
-  const sql = findSql(text);
+  let sql = findSql(text);
   let out = "";
   let from = 0;
   const skipSql = () => {
     const [query, length] = maskSql(text.slice(sql), marks);
     out += text.slice(from, sql) + query;
     from = pair.lastIndex = sql + length;
+    sql = findSql(text, from);
   };
   for (let found; (found = pair.exec(text)); ) {
+    if (sql >= 0 && sql < from) sql = findSql(text, from);
     if (sql >= from && found.index + found[0].length > sql) {
       skipSql();
       continue;
@@ -391,7 +484,8 @@ function maskPairs(text: string, marks: Marks) {
       out += (status && put(status)) + (value.length > status.length ? hide(value.slice(status.length)) : "");
     } else out += kind === "전화" && new RegExp(`^["']?${PHONE}["']?$`).test(value) ? hidePhone(value) : hide(value);
   }
-  if (sql >= from) skipSql();
+  if (sql >= 0 && sql < from) sql = findSql(text, from);
+  while (sql >= 0) skipSql();
   return out + text.slice(from);
 }
 
@@ -406,9 +500,11 @@ function isField(key: string, kind: Kind | undefined, rest: string) {
 /** 줄이 값 없이 이름표로 끝나는지. 값이 다음 줄에 있을 수 있다. `Description:`은 Spring Boot의 제목이다. */
 export function endsWithLabel(line: string): "비밀" | "값" | null {
   if (/^\s*(?:Description|Action|Reason):\s*$/.test(line)) return null;
-  const [, key, sign] = line.match(/(?<![\w가-힣.-])([\w가-힣][\w가-힣.-]*)["']?\s*([=:])\s*["']?\s*$/) ?? [];
-  if (!key) return null;
-  if (new RegExp(`(?:${SECRET})$`, "i").test(key)) return "비밀";
+  const found = line.match(/(?<![\w가-힣.-])([\w가-힣][\w가-힣.-]*)["']?\s*([=:])\s*["']?\s*$/);
+  if (!found) return null;
+  const [, key, sign] = found;
+  // `Secret Key:`처럼 띄어 쓴 이름은 앞의 낱말까지 본다.
+  if (new RegExp(`(?:${SECRET})$`, "i").test(line.slice(0, found.index! + key.length))) return "비밀";
   return sign === "=" || isField(key, kindOf(key), "") ? "값" : null;
 }
 
@@ -416,7 +512,7 @@ export function endsWithLabel(line: string): "비밀" | "값" | null {
 function maskSql(text: string, { put, hide }: Marks): [string, number] {
   const part =
     /\s+|'(?:[^']|'')*(?:'|$)|\$(\w*)\$[^]*?(?:\$\1\$|$)|"[^"]*(?:"|$)|--.*$|\/\*[^]*?(?:\*\/|$)|\d+(?:\.\d+)?(?!\w)|[A-Za-z_\d][\w$.]*|[^\x00-\x7f\ue000-\uf8ff]+|[^]/y;
-  const head = text.match(/^(?:###\s*SQL:|(?:Hibernate|Preparing):|SQL\s*\[)\s*/i)?.[0] ?? "";
+  const head = text.match(/^(?:###\s*SQL:|(?:Hibernate|Preparing):|SQL(?:\s+grammar)?\s*\[)\s*/i)?.[0] ?? "";
   let out = put(head);
   let at = head.length;
   let depth = 0;
@@ -431,7 +527,7 @@ function maskSql(text: string, { put, hide }: Marks): [string, number] {
       out += /^\s/.test(all) ? all : "";
       continue;
     }
-    if (all === ";" || (all === "]" && depth === 0) || (all === ")" && depth === 0)) break;
+    if (all === ";" || (all === "]" && depth === 0) || (all === ")" && depth === 0) || (all === "#" && text.startsWith("###", at))) break;
     const compared = /^(?:=|<|>|like|ilike)$/i.test(last);
     if (/^[A-Za-z_]/.test(all)) {
       if (operand && !SQL_NEXT.test(all)) break;
