@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { POST } from "./route";
 
 const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
-  guard: { local: true, user: {} as object | null },
+  guard: { local: true, user: {} as object | null, wait: undefined as Promise<void> | undefined },
   login: {
     startSso: vi.fn(() => ({ pending: true })),
     ssoProgress: vi.fn(() => ({ pending: true })),
@@ -18,10 +18,15 @@ const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
     startRedo: vi.fn(async () => ({ ok: true })),
   },
   repo: { connectRepo: vi.fn(async () => ({ ok: true })), disconnectRepo: vi.fn(async () => ({ ok: true })) },
-  analyze: { analyzeProgress: vi.fn(() => ({ running: false, done: 0 })) },
+  analyze: {
+    analyzeProgress: vi.fn(() => ({ running: false, done: 0 })),
+    aiSettings: vi.fn(() => ({ choice: null, auto: true, blocked: "nochoice" })),
+    saveAi: vi.fn(() => ({ ok: true })),
+    recheckAi: vi.fn(async () => ({ state: "ok" })),
+  },
 }));
 vi.mock("@/lib/local", () => ({ isLocalRequest: async () => guard.local }));
-vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => guard.user }));
+vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => (await guard.wait, guard.user) }));
 vi.mock("@/lib/aws-login", () => login);
 vi.mock("@/lib/collect", () => collect);
 vi.mock("@/lib/analyze", () => analyze);
@@ -29,7 +34,7 @@ vi.mock("@/lib/repo", () => repo);
 vi.mock("@/lib/aws-choice", () => ({ ssoProfiles: async () => ["sample-sso"] }));
 
 beforeEach(() => {
-  Object.assign(guard, { local: true, user: {} });
+  Object.assign(guard, { local: true, user: {}, wait: undefined });
   vi.clearAllMocks();
 });
 
@@ -42,7 +47,7 @@ const send = (body: unknown, origin: string | null = SITE) =>
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
-const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed", "repo", "repo-off", "redo"];
+const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed", "repo", "repo-off", "redo", "ai", "ai-save", "ai-check"];
 
 test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action) => {
   const closed = async (origin?: string | null) => {
@@ -82,8 +87,26 @@ test("받은 값을 넘긴다", async () => {
   expect(repo.disconnectRepo).toHaveBeenCalledWith("x");
   await send({ action: "redo", task: "t1", env: "live" });
   expect(collect.startRedo).toHaveBeenCalledWith("t1", "live");
+  const choice = { ai: "claude", model: "opus", effort: "low" };
+  await send({ action: "ai-save", choice, auto: false });
+  expect(analyze.saveAi).toHaveBeenCalledWith(expect.objectContaining({ choice, auto: false }));
+  await send({ action: "ai-check", ai: "claude", again: true });
+  await send({ action: "ai-check", ai: "claude", again: "x" });
+  expect(analyze.recheckAi.mock.calls).toEqual([["claude", true], ["claude", false]]);
   await send({ action: "collected", job: "j" });
   expect(collect.collectProgress).toHaveBeenCalledWith("j");
+});
+
+test("브라우저가 끊은 저장은 확인하는 사이에 끊겼어도 쓰지 않는다", async () => {
+  const cancel = new AbortController();
+  let pass = () => {};
+  guard.wait = new Promise<void>((done) => (pass = done));
+  const body = JSON.stringify({ action: "ai-save", auto: true });
+  const answer = POST(new Request(`${SITE}/aws`, { method: "POST", headers: { host: "localhost:3000", origin: SITE }, body, signal: cancel.signal }));
+  cancel.abort();
+  pass();
+  await answer;
+  expect(analyze.saveAi).not.toHaveBeenCalled();
 });
 
 test.each(["", "{", "null", "[]", '{"action":"toString"}'])("모르는 요청 %j은 거절한다", async (body) => {

@@ -25,8 +25,8 @@ const find = (node: unknown, name: string): ReactElement<object> | undefined => 
 };
 
 // `next dev`는 서버 컴포넌트가 받은 값을 통째로 브라우저에 보낸다.
-test("AWS 상태에는 실행 기록을 넘기지 않고 시각만 넘긴다", async () => {
-  expect(find(await Home({ params: Promise.resolve({}), searchParams: Promise.resolve({ env: "live" }) }), "AwsConnection")?.props).toEqual({ env: ENVS[2], collected: { at: new Date(1), now: new Date(2) } });
+test("수집에는 실행 기록을 넘기지 않고 시각만 넘긴다", async () => {
+  expect(find(await Home({ params: Promise.resolve({}), searchParams: Promise.resolve({ env: "live" }) }), "Collecting")?.props).toEqual({ env: ENVS[2], collected: { at: new Date(1), now: new Date(2) } });
 });
 
 test("서로 기다릴 필요 없는 조회는 나란히 한다", async () => {
@@ -37,4 +37,15 @@ test("서로 기다릴 필요 없는 조회는 나란히 한다", async () => {
   await vi.waitFor(() => expect(reads.sort()).toEqual(["failures", "runs"]));
   open();
   await page;
+});
+
+// 자동 수집의 타이머가 `Collecting` 안에 있다. 설정 창이나 AWS 상태 안에 들어가면 그것을 닫거나 바꿀 때 멈춘다.
+test("자동 수집은 설정 창과 상관없이 본문에 늘 붙어 있다", async () => {
+  const page = await Home({ params: Promise.resolve({}), searchParams: Promise.resolve({}) });
+  const lead = find(page, "Lead");
+  expect(find((lead!.props as { children: unknown }).children, "Collecting")).toBeDefined();
+  for (const name of ["SettingsMenu", "Account", "AwsConnection"]) {
+    expect(find(page, name)).toBeDefined();
+    expect(find((lead!.props as { children: unknown }).children, name)).toBeUndefined();
+  }
 });

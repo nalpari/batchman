@@ -12,15 +12,16 @@ const WHY = new Map([
   ["running", "이 실행은 이미 분석하는 중입니다. 끝나면 화면에 나옵니다."],
   ["missing", "분석할 수 없는 실행입니다. 새로고침해 확인하세요."],
   ["busy", "이 PC가 다른 실행을 분석하는 중입니다. 끝난 뒤 다시 누르세요."],
-  ["blocked", "이 PC의 AI 분석 키를 쓸 수 없습니다. 새로고침해 이유를 확인하세요."],
+  ["blocked", "고른 AI를 쓸 수 없습니다. 설정의 AI 모델에서 확인하세요."],
   ["setup", "AWS 수집 설정이 비어 있습니다. 첫 화면에서 확인하세요."],
+  ["key", "이 환경은 다른 AWS 계정이라 Key 로그인으로는 다시 받을 수 없습니다. 첫 화면에서 SSO로 로그인하세요."],
   ["aws", "AWS에 연결돼 있지 않습니다. 첫 화면에서 연결한 뒤 다시 누르세요."],
   ["account", "연결한 AWS 계정이 이 환경에 정한 계정이 아닙니다. 첫 화면에서 확인하세요."],
   ["unreachable", "AWS에 물어보지 못했습니다. 네트워크를 확인하고 다시 누르세요."],
-  ["ai", "OpenRouter에 물어보지 못했습니다. 잠시 뒤에 다시 누르세요."],
+  ["ai", "고른 AI를 쓸 수 있는지 확인하지 못했습니다. 잠시 뒤에 다시 누르세요."],
   ["sql", "Supabase의 SQL Editor에서 supabase/migrations/20261228013000_analyses.sql을 다시 실행해야 합니다."],
   ["closed", "이 환경은 앱에서 분석하지 못하게 닫혀 있습니다."],
-  ["cancelled", "그사이 AWS 연결이 바뀌어 시작하지 않았습니다. 다시 누르세요."],
+  ["cancelled", "그사이 AWS 연결이나 고른 AI가 바뀌어 시작하지 않았습니다. 다시 누르세요."],
   ["lost", "batchman이 답하지 않습니다. 새로고침한 뒤 다시 누르세요."],
 ]);
 
@@ -47,7 +48,7 @@ export function RedoButton({ task, env, done, running }: { task: string; env: st
     }
     const reason = "skipped" in result ? result.skipped : "error" in result ? result.error : null;
     if (reason) setError(WHY.get(reason) ?? "시작하지 못했습니다. 잠시 뒤에 다시 누르세요.");
-    if (!reason || reason === "running") startRefresh(() => router.refresh());
+    if (!reason || reason === "running" || reason === "blocked") startRefresh(() => router.refresh());
   }
 
   return (
@@ -55,7 +56,7 @@ export function RedoButton({ task, env, done, running }: { task: string; env: st
       <button className="btn line" type="button" disabled={busy} onClick={redo}>
         {busy ? <Busy>다시 받는 중</Busy> : done ? "AI 결과 다시 받기" : "AI로 분석하기"}
       </button>
-      <p>로그를 다시 읽고 AI에 물어 비용이 듭니다. 배치는 실행하지 않습니다.</p>
+      <p>로그를 다시 읽고 AI에 물어 구독 한도를 씁니다. 배치는 실행하지 않습니다.</p>
       {error && !running && (
         <p className={styles.redoError} role="alert">
           {error}

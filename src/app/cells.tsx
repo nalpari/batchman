@@ -15,6 +15,7 @@ export function Cells({ name, cells }: { name: string; cells: Cell[] }) {
 
   function point(event: PointerEvent<HTMLDivElement>) {
     const { left, width } = event.currentTarget.getBoundingClientRect();
+    if (!width) return;
     const cell = Math.floor(((event.clientX - left) / width) * cells.length);
     setAt(Math.min(cells.length - 1, Math.max(0, cell)));
     setOpen(true);

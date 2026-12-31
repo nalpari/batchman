@@ -427,6 +427,20 @@ test("환경마다 지금 수집할 수 있는지 안다", async () => {
   expect(await canCollect(QA)).toBe(false);
 });
 
+test("열려 있는지 확인하지 못했으면 수집할 수 있다고 하지 않는다", async () => {
+  fake.environment = { data: null, error: { code: "57014" } };
+  expect(await missingSetup(QA)).toBe("unknown");
+  expect(await canCollect(QA)).toBe(false);
+});
+
+test("Key로는 닿을 수 없는 환경이면 다시 받지 않고, 다른 환경의 확인한 연결도 그대로 둔다", async () => {
+  setEnv("LIVE", { PROFILE: "sample-live" });
+  writeChoice({ id: A.id, method: "key", last4: "0000" });
+  globalThis.batchmanAwsRecent = new Map([["x", { at: Date.now() }]]);
+  expect(await startRedo("t1", "live")).toEqual({ error: "key" });
+  expect([fake.checked, globalThis.batchmanAwsRecent.size]).toEqual([[], 1]);
+});
+
 test("환경마다 자기 계정으로 자기 클러스터를 읽고 자기 이름으로 저장한다", async () => {
   setEnv("QD", { CLUSTER: "qd-c" });
   setEnv("QA", { CLUSTER: "qa-c" });

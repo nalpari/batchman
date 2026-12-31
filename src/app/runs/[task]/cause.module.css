@@ -7,6 +7,7 @@
 .keep { white-space: nowrap; }
 .why p + p { margin-top: 6px; }
 .notice { display: inline-block; margin-top: 18px; padding: 6px 12px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; }
+.why > button { margin-top: 12px; }
 .redo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 18px; }
 .redo p, p.redo { color: var(--dim); font-size: 14px; }
 .redo button:disabled { opacity: .5; cursor: default; }

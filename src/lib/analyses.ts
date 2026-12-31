@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import type { Confirmed, Evidence, Point } from "./openrouter";
+import type { Confirmed, Evidence, Point } from "./diagnose";
 import { REPO_KINDS, type RepoKind } from "./repo-client";
 import type { Failure } from "./run-lanes";
 

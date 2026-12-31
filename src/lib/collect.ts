@@ -70,8 +70,8 @@ const work = (): Work => (globalThis.batchmanCollect ??= { jobs: new Map() });
 /** 테이블, 열, 함수가 없다는 PostgREST와 Postgres의 코드. SQL을 아직 실행하지 않았거나 예전 것을 실행한 것이다. */
 const NO_SQL = /^(PGRST202|PGRST204|PGRST205|42P01|42703|42883)$/;
 
-/** 수집하기 전에 할 일. 비어 있는 변수 이름, `sql`(스크립트 실행), `closed`(환경이 닫힘)이고, 다 됐으면 null. */
-export async function missingSetup(env: Env): Promise<string[] | "sql" | "closed" | null> {
+/** 수집하기 전에 할 일. 비어 있는 변수 이름, `sql`(스크립트 실행), `closed`(환경이 닫힘), `unknown`(확인하지 못함)이고, 다 됐으면 null. */
+export async function missingSetup(env: Env): Promise<string[] | "sql" | "closed" | "unknown" | null> {
   const missing = missingVars(env);
   if (missing.length) return missing;
   const { data, error } = await (await createClient())
@@ -79,7 +79,7 @@ export async function missingSetup(env: Env): Promise<string[] | "sql" | "closed
     .select("app_collect")
     .eq("code", env.code)
     .maybeSingle();
-  if (error) return NO_SQL.test(error.code) ? "sql" : null;
+  if (error) return NO_SQL.test(error.code) ? "sql" : "unknown";
   return data?.app_collect ? null : "closed";
 }
 
@@ -271,6 +271,7 @@ export async function startRedo(id: unknown, key: unknown): Promise<RedoResult> 
   }
   const { name, source } = login;
   if (!name) return { error: "aws" };
+  if (login.otherAccount) return { error: "key" };
   return redoAnalyze(env, source, id, async () => {
     const [state, token] = await Promise.all([checkAws(source, env), within(AbortSignal.timeout(CALL_LIMIT), accessToken()).catch(() => null)]);
     if (state !== "connected") {

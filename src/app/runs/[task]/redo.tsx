@@ -2,6 +2,7 @@ import { isUnfinished } from "@/lib/analyses";
 import type { analyzeBlock } from "@/lib/analyze";
 import { askRecently, getAwsStatus } from "@/lib/aws";
 import type { Env } from "@/lib/envs";
+import { OpenSettings } from "../../settings";
 import { BLOCKED, type Failure } from "./cause";
 import styles from "./cause.module.css";
 import { RedoButton } from "./redo-button";
@@ -11,7 +12,16 @@ export async function Redo({ env, task, failure, blocked }: { env: Env; task: st
   const { analysis, redo, hasLog, unread } = failure;
   if (!hasLog || unread || analysis.state === "analyzing") return null;
   // 결과를 기다리는 화면에는 막힌 이유가 이미 나와 있다.
-  if (blocked) return isUnfinished(analysis) ? null : <p className={styles.redo}>{BLOCKED[blocked]}</p>;
+  // SQL을 실행했는지는 다시 눌러 봐야 안다. 버튼을 감추면 풀 방법이 없다.
+  if (blocked && blocked !== "sql") {
+    if (isUnfinished(analysis)) return null;
+    return (
+      <div className={styles.redo}>
+        <p>{BLOCKED[blocked]}</p>
+        <OpenSettings blocked={blocked} />
+      </div>
+    );
+  }
   const button = <RedoButton task={task} env={env.key} done={analysis.state === "done"} running={redo.running} />;
   if (redo.running) return button;
   const aws = await getAwsStatus(askRecently, env);

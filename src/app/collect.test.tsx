@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ago, Collect } from "./collect";
+import { ago, Collect, schedule } from "./collect";
 
 // `aws-login.test.tsx`처럼 상태를 배열에 두고 컴포넌트를 함수로 부른다. effect는 의존 값이 바뀔 때만 돌리고 정리한다.
 type Effect = { run: () => void | (() => void); deps: unknown[]; clean?: void | (() => void); fresh: boolean };
@@ -102,6 +102,7 @@ let page: { hidden: boolean; addEventListener: (name: string, listener: () => vo
 let look: () => void;
 beforeEach(() => {
   Object.assign(slots, { values: [], next: 0, effects: [], nextEffect: 0 });
+  schedule.due = 0;
   vi.useFakeTimers({ now: NOW });
   vi.spyOn(Math, "random").mockReturnValue(0);
   refresh.mockReset();
@@ -122,6 +123,9 @@ test("마지막 수집이 얼마나 됐는지 적는다", () => {
   expect(minutes.map((n) => ago(n === null ? null : NOW - n * MINUTE, NOW))).toEqual([
     "수집한 적 없음", "방금 수집", "1분 전 수집", "59분 전 수집", "1시간 전 수집", "23시간 전 수집", "1일 전 수집",
   ]);
+  // 시계가 빠른 PC가 남긴 시각은 방금이 아니다.
+  expect(ago(NOW + 4 * MINUTE, NOW)).toBe("방금 수집");
+  expect(ago(NOW + 120 * MINUTE, NOW)).toBe("수집한 적 없음");
 });
 
 test("지금 수집을 누르면 끝날 때까지 누를 수 없고, 끝나면 결과를 보이고 화면을 새로 받는다", async () => {
@@ -188,6 +192,27 @@ test("AWS 로그인이 바뀌어도 누르지 않으면 바로 수집하지 않�
   await show(props(5, { login: { ...LOGIN, id: "b" } }));
   await vi.advanceTimersByTimeAsync(4 * MINUTE);
   expect(sent).not.toHaveBeenCalled();
+});
+
+test("자동 수집의 때가 막 지났을 때 환경을 바꿔도 건너뛰지 않는다", async () => {
+  vi.mocked(Math.random).mockReturnValue(0.75); // 10분 15초
+  await show(props(5));
+  await vi.advanceTimersByTimeAsync(5 * MINUTE + 5_000); // 10분 5초
+  expect(sent).not.toHaveBeenCalled();
+  hide();
+  Object.assign(slots, { values: [], next: 0, effects: [], nextEffect: 0 }); // 환경마다 새 컴포넌트다.
+  await show(props(5, { env: "live" }));
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(bodies()).toEqual([AUTO]);
+});
+
+test("열려 있는지 확인하지 못했으면 알리고, 잠시 뒤에 화면을 새로 받는다", async () => {
+  const value = props(5, { missing: "unknown", ready: false });
+  await show(value);
+  expect(text(draw(value))).toContain("수집할 수 있는지 확인하지 못했습니다");
+  expect(button(value)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(refresh).toHaveBeenCalled();
 });
 
 test("숨겨진 탭에서는 하지 않고, 다시 보이면 지난 때를 메우지 않고 다음 때를 기다린다", async () => {

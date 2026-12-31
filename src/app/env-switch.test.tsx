@@ -33,6 +33,8 @@ test("QA는 기본 화면이라 설정이 없어도 돌아갈 수 있고, 보고
 });
 
 test("실패 목록의 링크에 환경을 담는다", () => {
+  const odd = { items: [{ id: "a b?#", name: "aJob", stoppedAt: new Date(0), analysis: { state: "waiting" as const } }], more: false, unread: false };
+  expect(renderToStaticMarkup(<Failures env={QD} failures={odd} />)).toContain('href="/runs/a%20b%3F%23?env=qd"');
   const failures = { items: [{ id: "t1", name: "aJob", stoppedAt: new Date(0), analysis: { state: "waiting" as const } }], more: false, unread: false };
   expect(renderToStaticMarkup(<Failures env={QD} failures={failures} />)).toContain('href="/runs/t1?env=qd"');
   expect(renderToStaticMarkup(<Failures env={QA} failures={failures} />)).toContain('href="/runs/t1"');
@@ -56,9 +58,9 @@ test("전환하는 동안 전의 환경에 딸린 머리글은 닿지 못하게 
   const inert = () => parts.map((one) => one.inert);
   const thaw = freezeAround(link);
   expect(inert()).toEqual([true, false, true, true]);
-  // 연달아 누르면 앞의 것을 풀고 다시 막는다. 끝나면 모두 풀린다.
-  thaw();
+  // 연달아 누르면 새 전환이 막은 뒤에 앞의 전환이 풀 수 있다. 모두 끝나야 풀린다.
   const last = freezeAround(link);
+  thaw();
   expect(inert()).toEqual([true, false, true, true]);
   last();
   expect(inert()).toEqual([false, false, false, false]);

@@ -3,13 +3,15 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getFailure, isUnfinished } from "@/lib/analyses";
-import { analyzeBlock, analyzeProgress } from "@/lib/analyze";
+import { aiSettings, analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
 import { envOf, hrefFor } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
+import { Account } from "../../account";
 import { AnalysisWatch } from "../../analysis-watch";
 import { Brand } from "../../brand";
 import { EnvSwitch } from "../../env-switch";
+import { SettingsMenu } from "../../settings-status";
 import { Cause } from "./cause";
 import { Redo } from "./redo";
 
@@ -19,14 +21,15 @@ export const metadata: Metadata = { title: "실패 상세" };
 export const instant = false;
 
 export default async function RunPage({ params, searchParams }: PageProps<"/runs/[task]">) {
-  if (!(await getAllowedUser())) redirect("/auth/denied");
+  const user = await getAllowedUser();
+  if (!user) redirect("/auth/denied");
   const { task } = await params;
   const env = envOf((await searchParams).env);
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
   const failure = /^[\w-]{1,64}$/.test(task) ? await getFailure(env.code, task) : null;
   if (!failure) notFound();
-  const blocked = analyzeBlock();
   const local = await isLocalRequest();
+  const { blocked, auto } = local ? aiSettings() : { blocked: null, auto: true };
   // 같은 실행이라도 다시 받기 시작할 때마다 새로 기다린다.
   const unfinished = failure === "error" ? "" : failure.redo.running ? `${task}@${failure.redo.since}` : isUnfinished(failure.analysis) ? task : "";
 
@@ -43,6 +46,8 @@ export default async function RunPage({ params, searchParams }: PageProps<"/runs
           지난 24시간 실행
         </Link>
         <EnvSwitch env={env} />
+        <Account name={user.name} email={user.email} />
+        <SettingsMenu />
       </header>
       <main>
         {failure === "error" ? (
@@ -51,6 +56,8 @@ export default async function RunPage({ params, searchParams }: PageProps<"/runs
           <Cause
             failure={failure}
             blocked={blocked}
+            auto={auto}
+            local={local}
             redo={
               local && (
                 // AWS의 답은 늦을 수 있어 결과가 기다리지 않게 한다.

@@ -1,5 +1,5 @@
 // 지난 실패 실행 하나로 원인 분석을 시험한다. 앱과 같은 코드로 로그를 읽고, 가리고, AI에 묻는다.
-// DB와 화면은 건드리지 않는다. 가리지 않은 로그, 키, 설정값은 찍지 않는다. 쓰는 법은 okf/development/ai-analysis.md에 있다.
+// DB와 화면은 건드리지 않는다. 가리지 않은 로그와 설정값은 찍지 않는다. 쓰는 법은 okf/development/ai-analysis.md에 있다.
 import { registerHooks } from "node:module";
 import { parseArgs } from "node:util";
 
@@ -18,7 +18,7 @@ const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈�
   --env를 빼면 QA의 실행을 봅니다.
   --at을 빼면 지난 14일의 로그에서 찾아 오래 걸릴 수 있습니다.
   저장소를 연결해 뒀으면 코드도 봅니다. --commit을 빼면 기본 브랜치의 최신 커밋을 봅니다.
-  한 번 돌릴 때마다 OpenRouter에 실제로 물어 비용이 듭니다.`;
+  batchman의 설정에서 고른 AI에 실제로 물어, 그 구독의 한도를 씁니다.`;
 const HOUR = 60 * 60_000;
 
 const print = (title, text) => console.log(`\n── ${title} ──\n${text}`);
@@ -50,7 +50,10 @@ async function main() {
 
   const { ANALYZE_LIMIT, connectedSource, readLog } = await import("../src/lib/analyze.ts");
   const { checkAws, currentLogin, stateOf } = await import("../src/lib/aws.ts");
-  const { checkKey, diagnose, DiagnoseError } = await import("../src/lib/openrouter.ts");
+  const { readAi } = await import("../src/lib/ai-choice.ts");
+  const { AIS, modelName } = await import("../src/lib/ai-models.ts");
+  const { checkAi } = await import("../src/lib/ai-programs.ts");
+  const { diagnose, DiagnoseError } = await import("../src/lib/diagnose.ts");
   const { REPO_KINDS } = await import("../src/lib/repo-client.ts");
   const { sourceText } = await import("../src/lib/source.ts");
   const { trimLog } = await import("../src/lib/trim-log.ts");
@@ -103,26 +106,22 @@ async function main() {
     print("AI에 보내는 소스 (비밀 값은 ***)", `저장소: ${repo}\n기준: 커밋 ${found.ref} (${base})\n\n${sourceText(found)}`);
   } else print("AI에 보내는 소스", repo ? `없음. ${repo}에서 이 로그의 코드를 찾지 못했습니다.` : "없음. 연결한 저장소가 없습니다.");
 
-  const key = process.env.OPENROUTER_API_KEY?.trim();
-  if (!key) return stop("OPENROUTER_API_KEY가 없어 AI에 묻지 않았습니다. .env.local에 넣고 다시 하세요.");
-  const state = await checkKey(key, signal);
+  const { choice } = readAi();
+  if (!choice) return stop("AI를 고르지 않아 묻지 않았습니다. batchman의 설정에서 고르고 다시 하세요.");
+  const { name } = AIS.find(({ id }) => id === choice.ai);
+  const state = await checkAi(choice.ai, signal);
   if (state !== "ok") {
-    const why = { key: "키가 거절됐습니다", credit: "쓸 수 있는 잔액이 없습니다", unknown: "키를 확인하지 못했습니다" }[state];
-    return stop(`OpenRouter: ${why}. AI에 묻지 않았습니다.`);
+    const why = { install: `이 PC에서 ${name} 프로그램을 찾지 못했습니다`, login: `${name}에 로그인되어 있지 않습니다`, unknown: `${name}의 상태를 확인하지 못했습니다` }[state];
+    return stop(`${why}. AI에 묻지 않았습니다.`);
   }
 
-  console.log("\nAI에 묻는 중...");
-  const used = [];
-  const usage = () => {
-    const sum = (name) => used.reduce((total, one) => total + (typeof one?.[name] === "number" ? one[name] : 0), 0);
-    if (!used.some((one) => typeof one?.prompt_tokens === "number")) return "사용량: 응답에 없음";
-    const cost = used.some((one) => typeof one?.cost === "number") ? `$${Number(sum("cost").toFixed(6))}` : "응답에 없음";
-    return `답을 받은 횟수: ${used.length}\n토큰: 입력 ${count(sum("prompt_tokens"))}, 출력 ${count(sum("completion_tokens"))}\n비용: ${cost}`;
-  };
+  console.log(`\n${modelName(choice)}에 묻는 중...`);
+  const asked = Date.now();
+  const spent = () => `모델: ${modelName(choice)}\n걸린 시간: ${Math.round((Date.now() - asked) / 1000)}초`;
   // 답은 이미 비밀 값을 가린 것이다.
   const printDropped = (dropped) => dropped.length && print("다시 실행하라는 말이나 위험한 지시로 보고 뺀 문장", dropped.map(({ where, text, rule }) => `- ${where}: ${text} (규칙: ${rule})`).join("\n"));
   try {
-    const { model, title, points, unknowns, confirmed, prompt, dropped, unverified } = await diagnose(key, { ...log, source: found, connected: reader?.connected }, signal, deadline, (one) => used.push(one));
+    const { title, points, unknowns, confirmed, prompt, dropped, unverified } = await diagnose(choice, { ...log, source: found, connected: reader?.connected }, signal, deadline);
     const list = (items) => items.map((item) => `- ${item}`).join("\n") || "- 없음";
     print("AI의 답 (확인을 통과한 것)", `원인: ${title}\n${list(points.map(({ text, lines }) => `${text} (근거 ${lines.join(", ")}번 줄)`))}`);
     if (confirmed) print("확인한 점", list(confirmed.map(({ text, refs }) => `${text} (${refs.map(({ file, line }) => `${file}:${line}`).join(", ")})`)));
@@ -134,18 +133,18 @@ async function main() {
     }
     print("수정 프롬프트", prompt);
     printDropped(dropped);
-    print("모델과 사용량", `모델: ${model}\n${usage()}`);
+    print("모델과 시간", spent());
   } catch (error) {
     const WHY = {
       withheld: "AI의 답에 다시 실행하라는 말이 있어 보류했습니다.",
       invalid: "AI의 답에서 로그로 확인되는 원인을 찾지 못했습니다.",
       refused: "AI가 이 로그를 받지 않았습니다.",
-      key: "키가 거절됐습니다.",
-      credit: "쓸 수 있는 잔액이 없습니다.",
+      key: "AI 로그인이 풀렸습니다.",
+      credit: "AI 구독의 한도가 찼습니다.",
     };
     const reason = error instanceof DiagnoseError ? error.reason : "failed";
     if (error instanceof DiagnoseError) printDropped(error.dropped);
-    print("모델과 사용량", usage());
+    print("모델과 시간", spent());
     stop(`분석하지 못했습니다 (${reason}). ${WHY[reason] ?? "AI가 제때 답하지 않았거나 오류를 돌려줬습니다."}`);
   }
 }

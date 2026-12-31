@@ -84,3 +84,7 @@ test("결과를 모르는 실행만 있으면 기록이 없다고 하지 않는�
 test("조회에 실패하면 기록이 없다고 하지 않는다", () => {
   expect(text({ recent: null })).toContain("불러오지 못했습니다");
 });
+
+test("기록을 불러오지 못해도 수집 버튼은 그린다", () => {
+  for (const recent of [null, { summary: none, lastCollectedAt: fresh, now }]) expect(text({ recent, children: <button>수집</button> })).toMatch(/수집$/);
+});
