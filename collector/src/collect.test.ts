@@ -197,7 +197,7 @@ test("컨테이너 이름이 틀리면 그 태스크를 저장하지 않고 오�
   });
   expect(await collectAll([env("qa")], aws, store, NOW)).toBe(false);
   expect(store.saveEcsRuns.mock.calls[0][0].map((r) => r.task_id)).toEqual(["done"]);
-  expect(store.markFailed.mock.calls[0][1]).toContain("컨테이너 app");
+  expect(store.markFailed).toHaveBeenCalledWith("qa", "config");
   expect(store.markCollected).not.toHaveBeenCalled();
 });
 
@@ -205,7 +205,7 @@ test("한 환경이 실패해도 이유를 남기고 다음 환경을 수집한�
   store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
   aws.stoppedTasks.mockRejectedValueOnce(new Error("로그인이 만료됨"));
   expect(await collectAll([env("qa"), env("qd")], aws, store, NOW)).toBe(false);
-  expect(store.markFailed).toHaveBeenCalledWith("qa", "로그인이 만료됨");
+  expect(store.markFailed).toHaveBeenCalledWith("qa", "failed");
   expect(store.markCollected.mock.calls).toEqual([["qd", NOW]]);
 });
 
@@ -215,4 +215,26 @@ test("실패 기록을 남기지 못해도 멈추지 않는다", async () => {
   store.markFailed.mockRejectedValue(new Error("연결 끊김"));
   await collectAll([env("qa"), env("qd")], aws, store, NOW);
   expect(store.markCollected).toHaveBeenCalledWith("qd", NOW);
+});
+
+const fail = (name: string, message: string) => Object.assign(new Error(message), { name });
+const ARN = "arn:aws:sts::123456789012:assumed-role/sample";
+test.each([
+  ["aws", fail("ExpiredTokenException", ARN)],
+  ["aws", fail("CredentialsProviderError", `SSO session for ${ARN} has expired`)],
+  ["unreachable", fail("CredentialsProviderError", `getaddrinfo ENOTFOUND ${ARN}`)],
+  ["denied", fail("AccessDeniedException", `User: ${ARN} is not authorized`)],
+  ["config", fail("ClusterNotFoundException", ARN)],
+  ["save", new Error(`Supabase 조회 실패: ${ARN}`)],
+  ["failed", fail("SomethingException", ARN)],
+  ["failed", ARN],
+])("오류 원문은 데이터베이스에도 콘솔에도 남기지 않고 분류한 이름만 남긴다: %s", async (reason, error) => {
+  store.lastCollectedAt.mockResolvedValue(minutesAgo(10));
+  aws.stoppedTasks.mockRejectedValue(error);
+  store.markFailed.mockRejectedValue(new Error(ARN));
+  await collectAll([env("qa")], aws, store, NOW);
+  expect(store.markFailed).toHaveBeenCalledWith("qa", reason);
+  const printed = JSON.stringify(vi.mocked(console.error).mock.calls);
+  expect(printed).toContain(reason);
+  expect(printed).not.toMatch(/arn:|123456789012/);
 });

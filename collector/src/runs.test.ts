@@ -199,6 +199,82 @@ test("중지된 실행은 실패로 세지 않는다", () => {
   expect(finished.status).toBe("SUCCEEDED");
 });
 
+const ORDER = "SimpleJob: [name=orderJob]";
+const PAY = "SimpleJob: [name=payJob]";
+const STEP_ERROR = "Encountered an error executing step payStep in job payJob";
+
+test.each([
+  ["입력에 섞인 완료 문구 뒤에 실패로 끝남", [launched(ORDER), `입력: ${completed("x", "COMPLETED")}`, completed(ORDER, "FAILED")], "FAILED"],
+  ["첫 잡은 성공, 둘째 잡은 실패", [launched(ORDER), completed(ORDER, "COMPLETED"), launched(PAY), completed(PAY, "FAILED")], "FAILED"],
+  ["실패한 뒤에 다른 잡이 성공", [launched(ORDER), completed(ORDER, "FAILED"), launched(PAY), completed(PAY, "COMPLETED")], "FAILED"],
+  ["첫 잡은 성공, 둘째 잡은 중지", [completed(ORDER, "COMPLETED"), completed(PAY, "STOPPED")], "STOPPED"],
+  ["둘째 잡이 시작한 뒤 끝났다는 줄이 없음", [launched(ORDER), completed(ORDER, "COMPLETED"), launched(PAY)], "UNKNOWN"],
+  ["나란히 돈 잡 하나만 끝남", [launched(ORDER), launched(PAY), completed(ORDER, "COMPLETED")], "UNKNOWN"],
+  ["완료 문구 뒤에 단계가 실패하고 끊김", [launched(PAY), completed("x", "COMPLETED"), STEP_ERROR], "UNKNOWN"],
+  ["완료 줄의 상태가 잘림", [completed(ORDER, "COMPLETED"), "Job: [x] completed with the following parameters: [{"], "UNKNOWN"],
+  ["인자에 완료 상태를 흉내 낸 글이 있음", ["Job: [x] completed with the following parameters: [{a=following status: [COMPLETED]}] and the following status: [FAILED]"], "FAILED"],
+  ["두 잡 중 하나만 끝났고 인자에 완료 상태를 흉내 낸 글이 있음", [launched(ORDER), launched(PAY), completed(ORDER, "COMPLETED").replace("{}", "{a=following status: [COMPLETED]}")], "UNKNOWN"],
+  ["인자에 완료 상태를 흉내 낸 글이 있고 진짜 상태는 잘림", ["Job: [x] completed with the following parameters: [{a=following status: [COMPLETED]"], "UNKNOWN"],
+  ["한 이벤트의 앞 잡은 상태가 잘리고 뒤 잡은 성공", [`Job: [x] completed with the following parameters: [{\n${completed(PAY, "COMPLETED")}`], "UNKNOWN"],
+  ["실패로 끝난 줄 뒤에 성공을 흉내 낸 글이 붙음", [`${completed(ORDER, "FAILED")}\n입력: [] and the following status: [COMPLETED]`], "UNKNOWN"],
+  ["한 이벤트에서 끝난 줄 뒤에 단계가 실패함", [`${completed(ORDER, "COMPLETED")}\n${STEP_ERROR}`], "UNKNOWN"],
+  ["한 이벤트에 두 잡의 줄이 있음", [`${completed(ORDER, "COMPLETED")}\n${completed(PAY, "FAILED")}`], "FAILED"],
+])("판정이 엇갈리거나 확실하지 않으면 성공으로 보지 않는다: %s", (_, messages, status) => {
+  expect(fromLogs(ENV, events("t1", BOOT, ...messages))[0].status).toBe(status);
+});
+
+test.each([
+  ["잡 하나", [launched(ORDER), completed(ORDER, "COMPLETED")]],
+  ["잡 둘이 차례로", [launched(ORDER), completed(ORDER, "COMPLETED"), launched(PAY), completed(PAY, "COMPLETED")]],
+  ["잡 안에서 다른 잡을 부름", [launched(ORDER), launched(PAY), completed(PAY, "COMPLETED"), completed(ORDER, "COMPLETED")]],
+  ["시작 줄이 읽는 구간 밖에 있음", [completed(ORDER, "COMPLETED")]],
+  ["실패한 단계를 흐름에서 처리하고 끝까지 돎", [launched(PAY), STEP_ERROR, completed(PAY, "COMPLETED")]],
+  ["인자가 여러 줄", [launched(ORDER), completed(ORDER, "COMPLETED").replace("{}", "{a=1\nb=2}")]],
+  ["앱이 인자를 따로 찍음", [launched(ORDER), "a=launched with the following parameters", "a=completed with the following parameters", completed(ORDER, "COMPLETED")]],
+  ["한 이벤트에 시작과 끝이 있음", [`${launched(ORDER)}\n${completed(ORDER, "COMPLETED")}`]],
+])("정상 배치의 판정은 그대로 성공이다: %s", (_, messages) => {
+  expect(fromLogs(ENV, events("t1", BOOT, ...messages))[0].status).toBe("SUCCEEDED");
+});
+
+const FAKES = [
+  "following status: [FAILED]",
+  "following status: [COMPLETED]",
+  "x] and the following status: [STOPPED]",
+  "launched with the following parameters",
+  "completed with the following parameters",
+  "Job: [x] launched with the following parameters: [{}]",
+  STEP_ERROR,
+];
+test.each(FAKES.flatMap((fake) => [`{a=${fake}}`, `{a=1\nb=${fake}\nc=2}`].filter((text) => !/\n.*(Job: \[|\] and)/.test(text)).map((text) => [text])))(
+  "인자에 든 글은 판정에 쓰지 않고 기록 끝의 상태만 쓴다: %j",
+  (parameters) => {
+    for (const [status, expected] of [["COMPLETED", "SUCCEEDED"], ["FAILED", "FAILED"], ["STOPPED", "STOPPED"]]) {
+      const lines = [launched(ORDER), completed(ORDER, status)].map((line) => line.replace("{}", () => parameters));
+      expect(fromLogs(ENV, events("t1", BOOT, ...lines))[0].status).toBe(expected);
+      expect(fromLogs(ENV, events("t1", BOOT, lines.join("\n")))[0].status).toBe(expected);
+    }
+  },
+);
+
+test("같은 문구가 되풀이되는 긴 줄도 금방 읽는다", () => {
+  const started = performance.now();
+  // 약 1MB. CloudWatch 이벤트 하나의 한도다.
+  for (const text of ["completed with the following parameters ", "Job: [", "Job: [x] completed with the following parameters: [\n", "] and the following status: ["]) {
+    const long = completed("x", "COMPLETED").slice(0, 50) + text.repeat(1_000_000 / text.length);
+    expect(fromLogs(ENV, events("t1", long))[0].status).toBe("UNKNOWN");
+  }
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test.each([
+  ["42", 42],
+  ["9007199254740991", 9007199254740991],
+  ["9007199254740993", null],
+  ["9999999999999999999999", null],
+])("실행 번호가 정확히 담을 수 없는 값이면 비운다: %s", (raw, id) => {
+  expect(fromLogs(ENV, events("t1", `jobExecutionId=${raw}, x`))[0].job_execution_id).toBe(id);
+});
+
 test("판정에 쓰는 줄은 모두 로그 필터에 걸린다", () => {
   const terms = [...LOG_FILTER.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   for (const line of [
