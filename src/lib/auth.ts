@@ -20,7 +20,7 @@ export const getAllowedUser = cache(async (): Promise<AllowedUser | null> => {
     .eq("active", true)
     .maybeSingle();
 
-  if (error) console.error("allowed_users 조회 실패", { code: error.code, message: error.message });
+  if (error) console.error("allowed_users 조회 실패", error.code);
   if (!data) return null;
 
   return { email, name: data.name || auth?.claims.user_metadata?.full_name || email };
