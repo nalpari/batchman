@@ -28,9 +28,10 @@ sources:
 | --- | --- |
 | `src/proxy.ts` | 세션 갱신, 로그인하지 않은 요청을 `/login`으로 보냄 |
 | `src/lib/supabase/{client,server,proxy}.ts` | 브라우저, 서버, proxy용 Supabase 클라이언트 |
-| `src/lib/auth.ts` | `getAllowedUser()`: 로그인과 허용 여부 확인 |
+| `src/lib/auth.ts` | `getAllowedUser()`: 로그인과 허용 여부 확인. `leave()`: 세션을 지우고 그 사람이 읽은 [배치 설정](collector.md#배치-설정)을 버림 |
 | `src/app/auth/callback/route.ts` | 로그인 마무리, 취소와 오류 처리 |
 | `src/app/auth/denied/route.ts` | 허용이 풀린 사람의 세션을 지움 |
+| `src/app/account.tsx` | 머리글의 내 계정. 이름, 이메일, 로그아웃 버튼 |
 | `src/app/auth/signout/route.ts` | 로그아웃(POST). 브라우저가 다른 출처에서 왔다고 표시한 요청은 403 |
 | `supabase/migrations/*_allowed_users.sql` | 허용 목록 테이블과 접근 규칙 |
 
@@ -47,6 +48,8 @@ sources:
 - proxy는 `/auth/signout`을 건드리지 않고 통과시킨다. 세션 갱신이 실패할 때 `/login`으로 보내면 쿠키가 남아, 장애가 풀린 뒤 다시 로그인된 상태가 된다.
 - `/auth/denied`는 허용 여부를 다시 확인한다. 그사이 조회가 복구됐으면 `/`로 돌려보내고, 여전히 실패하면 로그아웃시킨다. 이 주소로 가는 링크는 만들지 않는다.
 - 다른 출처의 로그아웃 요청은 `Sec-Fetch-Site`가 `same-site`나 `cross-site`일 때만 거절한다. 헤더가 없으면(오래된 브라우저, 헤더를 지우는 프록시, `localhost`가 아닌 HTTP 주소) 통과시킨다. 피해가 강제 로그아웃뿐이라 이 한계는 그대로 둔다.
+- 로그인과 조회의 오류는 코드만 서버 로그에 남긴다. `/auth/callback`은 로그인하지 않은 사람도 아무 글이나 붙여 열 수 있으므로, 주소로 받은 코드는 영어 소문자와 `_`로 된 40자까지만 남기고 설명은 남기지 않는다.
+- 다른 사이트가 이 앱을 자기 화면의 틀 안에 띄우지 못하게 `next.config.ts`가 모든 응답에 `Content-Security-Policy: frame-ancestors 'none'`과 `X-Frame-Options: DENY`를 단다. 스크립트와 스타일의 정책은 두지 않는다.
 - 로그아웃은 `scope: "local"`로 이 기기만 한다. 기본값은 모든 기기다.
 
 [^design]: batchman 설계

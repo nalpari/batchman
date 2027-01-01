@@ -216,3 +216,135 @@ test("여러 줄에 걸친 Failing row는 닫는 괄호가 나오는 줄까지 �
   expect(text).toContain("(값 2줄 생략)");
   expect(text).toContain("다음 줄");
 });
+
+test.each([
+  ["NUL", "password\u0000=\n하늘바다비밀"],
+  ["C1 제어 문자", "password\u0085=\n하늘바다비밀"],
+  ["폭이 없는 글자", "password\u200b=\n하늘바다비밀"],
+  ["전각 글자", "ｐａｓｓｗｏｒｄ＝\n하늘바다비밀"],
+  ["값 뒤의 제어 문자", "password=\u0007\n하늘바다비밀"],
+])("보이지 않거나 모양이 다른 글자로 비밀 라벨을 숨기지 못한다: %s", (_, message) => {
+  const { text } = trim([message]);
+  expect(text).not.toContain("하늘");
+  expect(text).toContain("(값 1줄 생략)");
+});
+
+const FAKES = ["Caused by: fake", "2026-01-02 INFO memo line", spring("INFO", "memo"), "ERROR: fake", "a.b.FakeException: x", "\tat com.sample.A.run(A.java:1)", "### Error x"];
+test.each(FAKES)("값 안에 로그처럼 생긴 줄이 있어도 닫히는 곳까지 뺀다: %s", (fake) => {
+  for (const block of [
+    ["ERROR: null value", "  Detail: Failing row contains (1, 메모 첫줄", fake, "현관 비밀번호 문앞 배송요청, null)."],
+    ["ERROR: null value", "  Detail: Failing row contains (1, 메모 첫줄 (문앞)", fake, "현관 배송요청 (뒷문)", "현관 배송요청, null).; nested exception is X"],
+    ["requestBody={", ' "memo":"첫줄', fake, "고객 배송메모 문앞 현관", "}"],
+    ["requestBody=", "{", fake, "고객 배송메모 문앞 현관", "}"],
+    ["requestBody=<order>", "<memo>", fake, "고객 배송메모 문앞 현관", "</memo>", "</order>"],
+    ['requestBody=<?xml version="1.0"?>', "<order>", fake, "고객 배송메모 문앞 현관", "</order>"],
+    ["-----BEGIN PRIVATE KEY-----", fake, "현관", "-----END PRIVATE KEY-----"],
+  ]) {
+    const { text } = trim([spring("ERROR", "실패"), ...block, AFTER, "ERROR: permission denied for table orders"]);
+    expect(text).not.toMatch(/현관|배송/);
+    expect(text).toContain(AFTER);
+    expect(text).toContain("ERROR: permission denied for table orders");
+  }
+});
+
+test("끝내 닫히지 않는 본문은 진짜 기록이 나오면 끝난 것으로 본다", () => {
+  for (const open of ['requestBody={"a":1,', "requestBody=<a>", "-----BEGIN PRIVATE KEY-----", "Failing row contains (1, 가"]) {
+    const { text } = trim([spring("ERROR", open), spring("ERROR", 'responseBody={"b":2}'), AFTER, ...frames(3), spring("ERROR", "Batch entry 203 was aborted")]);
+    expect(text).toContain(AFTER);
+    expect(text).toContain("Batch entry 203 was aborted");
+  }
+});
+
+test.each(["{", "requestBody={", "<a>", '<?xml version="1.0"?>', "<a></b>", "<a", "</a><a>", "<a></a>", "-----BEGIN X-----", "Failing row contains (1", "password=", "[ }"])("닫히지 않는 값이 줄마다 있어도 금방 끝난다: %s", (part) => {
+  const lines = Array.from({ length: 20_000 }, () => spring("ERROR", part));
+  const started = performance.now();
+  trim(lines);
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test("시각이 없거나 이상한 이벤트가 있어도 던지지 않고 시각만 비운다", () => {
+  for (const time of [undefined, null, NaN, Infinity, 9e15] as number[]) {
+    const { lines, text } = trimLog([{ at: time, message: "ERROR: permission denied for table orders" }, { at, message: "Caused by: java.lang.IllegalStateException: 틀림" }]);
+    expect(lines.map(({ time }) => time)).toEqual(["--:--:--", "14:05:06"]);
+    expect(text).toContain("1 --:--:-- ERROR: permission denied for table orders");
+  }
+});
+
+test.each(["Secret Key", "API 키", "시크릿", "패스워드"])("띄어 쓰거나 한글로 적은 비밀 이름 뒤에서 나뉜 값도 뺀다: %s", (name) => {
+  for (const block of [[`${name}:`, "rainbow", "server"], [`${name}: rainbow`, "server"]]) expect(trim(block).text).not.toMatch(/rainbow|server/);
+});
+
+test.each(["(1, kim)", "(1, kim (a))", "(1, kim).", "(1, kim) in table t", "(1, kim); SQL state 23502"])("한 줄 안에서 닫힌 Failing row 뒤의 오류는 남긴다: %s", (row) => {
+  const errors = ["ERROR: permission denied for table orders", AFTER];
+  const { text } = trim(["ERROR: null value in column", `  Detail: Failing row contains ${row}`, ...errors, "응답을 해석하지 못했습니다(등록됐는지 불분명함)."]);
+  for (const error of errors) expect(text).toContain(error);
+  expect(text).not.toContain("kim");
+});
+
+test.each(["(1, 메모 첫줄", "(1, 메모 (문앞)", "(1, 메모 :) 첫줄, 둘째", "(1, 메모 (앞) 첫줄"])("여러 줄로 이어지는 행 안의 가짜 오류는 계속 뺀다: %s", (row) => {
+  const { text } = trim(["ERROR: null value in column", `  Detail: Failing row contains ${row}`, "Caused by: fake", "현관 배송요청, null).", AFTER]);
+  expect(text).not.toMatch(/현관|fake/);
+  expect(text).toContain(AFTER);
+});
+
+const LOST = [spring("ERROR", "Connection is not available, request timed out after 30000ms"), "java.sql.SQLTransientConnectionException: pool is empty", ...frames(2)];
+const keepsLost = (text: string) => {
+  expect(text).toContain("Connection is not available");
+  expect(text).toContain("java.sql.SQLTransientConnectionException: pool is empty");
+};
+const log = (lines: string[]) => [spring("INFO", lines[0]), ...lines.slice(1)];
+
+test.each([
+  ["여러 줄", ["응답: <response>", "<item>홍길동</item>", "<item>현관</it"], ["응답: <response>", "<item>1</item>", "</response>"]],
+  ["한 줄", ["응답: <response><item>현관</it"], ["응답: <response><item>1</item></response>"]],
+  ["이름공간", ["응답: <soap:Envelope>", "<soap:Body>현관"], ["응답: <soap:Envelope>", "<soap:Body/>", "</soap:Envelope>"]],
+  ["XML 선언", ['응답: <?xml version="1.0"?>', "<response>", "<item>현관</it"], ['응답: <?xml version="1.0"?>', "<response>", "</response>"]],
+  ["XML 선언만 남음", ["responseBody=<?xml version='1.0'?>"], ["responseBody=<response>", "</response>"]],
+  ["라벨 다음 줄", ["responseBody=", "<response>", "<item>현관</it"], ["responseBody=", "<response>", "</response>"]],
+  ["루트의 속성에서 잘림", ["responseBody=<response id='현관"], ["responseBody=<response id='1'>", "</response>"]],
+  ["속성이 여러 줄", ["응답: <response>", '<item memo="현관'], ["responseBody=<response", ' id="1"', ">", "</response>"]],
+  ["스스로 닫은 루트", ["responseBody=<response/>"], ["응답: <response>", "</response>"]],
+  ["뿌리가 다른 XML", ["응답: <order>", "<memo>현관"], ["응답: <orders>", "<order>", "</order>", "</orders>"]],
+])("잘린 XML 뒤에 같은 태그가 또 나와도 그 사이의 오류를 남긴다: %s", (_, cut, whole) => {
+  const { text } = trim([...log(cut), ...LOST, ...log(whole), ...log(cut), ...LOST, ...log(whole), AFTER]);
+  keepsLost(text);
+  expect(text.match(/Connection is not available/g)).toHaveLength(2);
+  expect(text).not.toMatch(/홍길동|현관/);
+  expect(text).toContain(AFTER);
+});
+
+test.each(["<?xml version='1.0'?>", "<response/>"])("XML 선언만 남기고 잘린 본문은 다음 응답에서 이름을 찾지 않는다: %s", (next) => {
+  keepsLost(trim([spring("INFO", "responseBody=<?xml version='1.0'?>"), ...LOST, spring("INFO", `responseBody=${next}`), "</response>"]).text);
+});
+
+test.each(FAKES)("본문 안에 태그처럼 생긴 글이 있어도 닫히는 곳까지 빼고, 그 뒤의 오류는 남긴다: %s", (fake) => {
+  for (const inner of [
+    ["<order@example.com>", "<order(1)>", "<order한글>", "<orders>", "<order-item>"],
+    ["<?example text='<order>'?>"],
+    ["<!--", "<order>", "-->"],
+    ["<![CDATA[", "<order>", "]]>"],
+    ["<memo>문의: <order</memo>", "<item url='/a<b"],
+  ]) {
+    for (const label of [["requestBody=<order>"], ["requestBody=", "<order>"], ["requestBody=<?xml version='1.0'?>", "<order>"]]) {
+      // 앞에서 잘린 태그가 뒤의 본문을 바꾸지 않는다.
+      for (const before of [[], [spring("INFO", "responseBody=<order id='"), ...LOST], [spring("INFO", "check failed: count<order")]]) {
+        const { text } = trim([...before, ...log(label), ...inner, fake, "고객 배송메모 문앞 현관", "</order>", "ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", AFTER]);
+        expect(text).not.toMatch(/현관|배송/);
+        for (const error of ["ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", AFTER]) expect(text).toContain(error);
+        // 본문 안에 로그 기록처럼 생긴 줄이 있으면 앞의 잘린 본문이 여기까지 이어진 것으로 본다.
+        if (before.length > 1 && !/^(?:\d{4}-|###)/.test(fake)) keepsLost(text);
+      }
+    }
+  }
+});
+
+test("이름이 루트로 시작하는 자식의 닫는 태그에서 본문을 끝내지 않는다", () => {
+  const body = ["<orderId>1</orderId>", "<order-no>2</order-no> 현관", "고객 배송메모 문앞 현관"];
+  for (const open of [["requestBody=<order>"], ["requestBody=", "<order>"], ["requestBody=<order><orderId>1</orderId>"]]) {
+    for (const end of [[], ["Caused by: fake", "</orderId></order >"], ["</orderId></order"]]) {
+      const { text } = trim([...log(open), ...body, ...end, ...LOST, ...log(["requestBody=<order></order>"])]);
+      expect(text).not.toMatch(/현관|배송/);
+      keepsLost(text);
+    }
+  }
+});

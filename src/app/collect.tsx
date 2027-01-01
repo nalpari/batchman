@@ -5,7 +5,7 @@ import { startTransition, useEffect, useEffectEvent, useRef, useState } from "re
 import type { AwsStatus } from "@/lib/aws";
 import type { collectFailures, CollectResult } from "@/lib/collect";
 import { type Env, findEnv } from "@/lib/envs";
-import { ask } from "./aws-login";
+import { ask, ENV_SQL } from "./aws-login";
 import styles from "./aws-status.module.css";
 
 const MINUTE = 60_000;
@@ -27,10 +27,10 @@ const SKIPPED = {
 };
 const ERROR = {
   setup: "수집 설정이 필요합니다.",
+  unread: "배치 설정을 읽지 못해 수집하지 않았습니다. 잠시 뒤 다시 하세요.",
   closed: "이 환경은 앱에서 수집하도록 열려 있지 않습니다.",
-  key: "다른 AWS 계정이라 Key 로그인으로는 수집하지 못합니다.",
   account: "이 환경에 정한 AWS 계정이 아니어서 수집하지 않았습니다.",
-  aws: "AWS 로그인이 풀려 수집하지 못했습니다.",
+  aws: "AWS 로그인이 없거나 풀려 수집하지 못했습니다.",
   unreachable: "AWS에 연결하지 못해 수집하지 못했습니다.",
   denied: "이 AWS 로그인에는 수집할 권한이 없습니다.",
   config: "수집 설정이 AWS와 맞지 않습니다.",
@@ -56,8 +56,9 @@ function describe(result: Settled | { error: "lost" }) {
     .join(", ");
 }
 
+/** `runs.ts`처럼 5분 넘게 앞선 시각은 시계가 빠른 PC가 남긴 것이라 언제인지 모르는 것으로 본다. */
 export function ago(at: number | null, now: number) {
-  if (at === null) return "수집한 적 없음";
+  if (at === null || at - now > 5 * MINUTE) return "수집한 적 없음";
   const minutes = Math.floor((now - at) / MINUTE);
   if (minutes < 1) return "방금 수집";
   if (minutes < 60) return `${minutes}분 전 수집`;
@@ -75,14 +76,17 @@ const pause = (ms: number, signal: AbortSignal) =>
 const spread = () => Math.random() * SPREAD;
 const nextSlot = (now: number) => (Math.floor(now / SLOT) + 1) * SLOT + spread();
 
+/** 다음에 자동으로 수집할 시각. 아직 정하지 않았으면 0. 환경을 바꾸면 컴포넌트가 새로 생기므로 밖에 둔다. 안에 두면 그때가 막 지난 사이에 한 차례를 건너뛴다. */
+export const schedule = { due: 0 };
+
 type Props = {
   /** 보고 있는 환경. 수집은 설정한 환경을 모두 한다. */
   env: Env["key"];
   state: AwsStatus["state"];
-  /** 화면에 보이는 AWS 로그인. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
-  login: Pick<AwsStatus, "method" | "name" | "id">;
+  /** 화면에 보이는 AWS 로그인의 `id`. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
+  login: AwsStatus["id"];
   /** 수집하기 전에 할 일. `missingSetup()`의 값이다. */
-  missing: string[] | "sql" | "closed" | null;
+  missing: string[] | "env-sql" | "sql" | "closed" | "unknown" | null;
   /** 지금 수집할 수 있는 환경이 하나라도 있는지. */
   ready: boolean;
   /** 마지막 수집에서 실패한 환경. 화면을 새로 열어도 보이게 서버가 준다. */
@@ -105,11 +109,9 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
   /** 지금 진행을 묻는 차례. 새로 수집하면 나머지 환경도 그쪽이 묻는다. */
   const turn = useRef<object>(undefined);
   const mounted = useRef<AbortController>(undefined);
-  /** 다음에 자동으로 수집할 시각. 아직 정하지 않았으면 0. */
-  const due = useRef(0);
   const recheck = useRef({ tries: 0, at: 0 });
 
-  const unsure = (state === "failed" && !ready) || !collected;
+  const unsure = ((state === "failed" || missing === "unknown") && !ready) || !collected;
 
   /** `auto`이면 건너뛴 이유를 보이지 않는다. 사용자가 누르지 않았기 때문이다. */
   async function follow(body: object, auto: boolean) {
@@ -140,7 +142,7 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
     for (const { env } of added) seen.add(env);
     // 다른 PC가 하는 중이거나 이 PC의 시계가 빨라 일찍 물었다.
     const waits = added.flatMap(({ result }) => ("skipped" in result ? result.retryIn : []));
-    if (auto && waits.length) due.current = Date.now() + Math.min(...waits) * 1000 + spread();
+    if (auto && waits.length) schedule.due = Date.now() + Math.min(...waits) * 1000 + spread();
     const error = "error" in settled ? settled.error : null;
     // 새 숫자가 올 때까지 "수집 중..."으로 두고 함께 바꾼다.
     startTransition(() => {
@@ -173,12 +175,12 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
     if (unsure) return checkAgain(now);
     recheck.current = { tries: 0, at: 0 };
     if (!ready) {
-      due.current = 0;
+      schedule.due = 0;
       return MINUTE;
     }
-    if (!due.current || now > due.current + LATE) due.current = nextSlot(now);
-    if (now < due.current) return due.current - now;
-    due.current = nextSlot(now);
+    if (!schedule.due || now > schedule.due + LATE) schedule.due = nextSlot(now);
+    if (now < schedule.due) return schedule.due - now;
+    schedule.due = nextSlot(now);
     void start(true);
     return MINUTE;
   });
@@ -250,19 +252,21 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
       {missing && (
           <details className={styles.help}>
             <summary>
-              <u>수집 설정이 필요합니다</u>
+              <u>{missing === "unknown" ? "수집할 수 있는지 확인하지 못했습니다" : "수집 설정이 필요합니다"}</u>
             </summary>
             <div>
-              {missing === "sql" ? (
+              {missing === "sql" || missing === "env-sql" ? (
                 <>
                   <p>Supabase의 SQL Editor에서 이 파일을 실행한 뒤 새로고침하세요.</p>
-                  <code>supabase/migrations/20261224052000_app_collect.sql</code>
+                  <code>{missing === "sql" ? "supabase/migrations/20261224052000_app_collect.sql" : ENV_SQL}</code>
                 </>
+              ) : missing === "unknown" ? (
+                <p>Supabase가 답하지 않았습니다. 잠시 뒤 저절로 다시 확인합니다.</p>
               ) : missing === "closed" ? (
                 <p>이 환경은 앱에서 수집하도록 열려 있지 않습니다. 관리자에게 알려 주세요.</p>
               ) : (
                 <>
-                  <p>.env.local에 이 값을 넣거나 고치고 batchman을 다시 켜세요.</p>
+                  <p>Supabase의 배치 설정(env 표)에 이 값이 없거나 모양이 틀립니다. 관리자에게 알려 주세요.</p>
                   {missing.map((name) => (
                     <code key={name}>{name}</code>
                   ))}

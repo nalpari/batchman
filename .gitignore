@@ -34,6 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
+# 이 PC에만 두는 설계와 계획
+/docs/superpowers/
+
 # pnpm db:sql이 만든다
 /supabase/setup.sql
 

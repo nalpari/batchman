@@ -4,6 +4,12 @@ import type { EcsRun, LogRun, UnknownRun } from "./runs.ts";
 
 const CHUNK = 500;
 
+/** Postgres가 받지 않는 글자(NUL, 짝이 없는 서로게이트)를 뺀다. 한 행에만 있어도 묶음 저장이 모두 실패한다. */
+const storable = <T extends object>(row: T) =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [key, typeof value === "string" ? value.replaceAll("\0", "").toWellFormed() : value]),
+  );
+
 /** 접근 규칙을 건너뛰는 secret 키로 쓴다. 터미널 수집기만 쓴다. */
 export const createStore = (url: string, secretKey: string) =>
   storeWith(createClient(url, secretKey, { auth: { persistSession: false } }));
@@ -17,7 +23,7 @@ export function storeWith(db: SupabaseClient) {
   async function save(runs: (EcsRun | LogRun | UnknownRun)[], ignoreDuplicates: boolean) {
     const collected_at = new Date().toISOString();
     for (let i = 0; i < runs.length; i += CHUNK) {
-      const rows = runs.slice(i, i + CHUNK).map((run) => ({ ...run, collected_at }));
+      const rows = runs.slice(i, i + CHUNK).map((run) => storable({ ...run, collected_at }));
       check(await db.from("runs").upsert(rows, { onConflict: "env,task_id", ignoreDuplicates }));
     }
   }
@@ -46,7 +52,7 @@ export function storeWith(db: SupabaseClient) {
         check(
           await db
             .from("runs")
-            .update({ ...result, collected_at })
+            .update(storable({ ...result, collected_at }))
             .match({ env, task_id, status: "UNKNOWN" }),
         );
       }
@@ -75,10 +81,9 @@ export function storeWith(db: SupabaseClient) {
       if (data?.length !== 1) throw new Error("Supabase 저장 실패: 수집 시각이 바뀌지 않았습니다.");
     },
 
+    /** `reason`은 분류한 이름이다. 허용된 사람은 모두 읽을 수 있어 오류 원문을 넣지 않는다. */
     async markFailed(env: string, reason: string) {
-      check(
-        await db.from("environments").update({ last_error: reason.slice(0, 500) }).eq("code", env),
-      );
+      check(await db.from("environments").update({ last_error: reason }).eq("code", env));
     },
   };
 }

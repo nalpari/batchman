@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { isStale, type RunSummary } from "@/lib/run-summary";
 import styles from "./lead.module.css";
 
@@ -15,8 +16,8 @@ export const dateTime = (date: Date) =>
 
 type Recent = { summary: RunSummary; lastCollectedAt: Date | null; now: Date };
 
-/** 첫 화면 맨 위 문구. `recent`가 null이면 조회에 실패한 것이다. */
-export function Lead({ recent }: { recent: Recent | null }) {
+/** 첫 화면 맨 위 문구. `recent`가 null이면 조회에 실패한 것이다. `children`은 문구 아래의 수집 버튼이고, 조회에 실패해도 그린다. */
+export function Lead({ recent, children }: { recent: Recent | null; children?: ReactNode }) {
   if (!recent) {
     return (
       <div className={styles.lead}>
@@ -25,7 +26,10 @@ export function Lead({ recent }: { recent: Recent | null }) {
           <br />
           불러오지 못했습니다
         </h1>
-        <p>잠시 뒤 새로고침해 주세요.</p>
+        <div className={styles.side}>
+          <p>잠시 뒤 새로고침해 주세요.</p>
+          {children}
+        </div>
       </div>
     );
   }
@@ -76,6 +80,7 @@ export function Lead({ recent }: { recent: Recent | null }) {
             </p>
           )
         )}
+        {children}
       </div>
     </div>
   );

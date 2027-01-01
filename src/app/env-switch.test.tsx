@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { varsOf } from "@/lib/env-vars";
 import { ENVS } from "@/lib/envs";
 import { EnvSwitch } from "./env-switch";
 import { EnvName, freezeAround } from "./env-name";
@@ -10,15 +11,10 @@ vi.mock("next/link", async (original) => ({ ...(await original<typeof import("ne
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (node: unknown) => node }));
 
 const [QD, QA, LIVE] = ENVS;
-beforeEach(() => {
-  vi.unstubAllEnvs();
-  for (const { key } of ENVS) for (const name of ["CLUSTER", "FAMILY", "CONTAINER", "LOG_GROUP"]) vi.stubEnv(`BATCH_${key.toUpperCase()}_${name}`, undefined);
-});
-const html = (env: (typeof ENVS)[number]) => renderToStaticMarkup(<EnvSwitch env={env} />);
+const html = (env: (typeof ENVS)[number], written: Record<string, string> | null = {}) => renderToStaticMarkup(<EnvSwitch env={env} vars={written ? varsOf(written) : undefined} />);
 
 test("설정한 환경은 누를 수 있고, 설정하지 않은 환경은 누를 수 없다고 알린다", () => {
-  vi.stubEnv("BATCH_QD_CLUSTER", "c");
-  const shown = html(QA);
+  const shown = html(QA, { BATCH_QD_CLUSTER: "c" });
   expect(shown).toMatch(/<a[^>]*href="\/\?env=qd"[^>]*><span>QD<\/span><\/a>/);
   expect(shown).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/"[^>]*><span>QA<\/span><\/a>|<a[^>]*href="\/"[^>]*aria-current="page"[^>]*><span>QA<\/span><\/a>/);
   expect(shown).not.toContain("env=live");
@@ -32,7 +28,15 @@ test("QA는 기본 화면이라 설정이 없어도 돌아갈 수 있고, 보고
   expect(shown).toMatch(/aria-disabled="true"[^>]*>QD/);
 });
 
+test("배치 설정을 읽지 못했으면 설정하지 않았다고 하지 않는다", () => {
+  const shown = html(QA, null);
+  expect(shown).toMatch(/env=qd.*env=live/);
+  expect(shown).not.toContain("설정 안 됨");
+});
+
 test("실패 목록의 링크에 환경을 담는다", () => {
+  const odd = { items: [{ id: "a b?#", name: "aJob", stoppedAt: new Date(0), analysis: { state: "waiting" as const } }], more: false, unread: false };
+  expect(renderToStaticMarkup(<Failures env={QD} failures={odd} />)).toContain('href="/runs/a%20b%3F%23?env=qd"');
   const failures = { items: [{ id: "t1", name: "aJob", stoppedAt: new Date(0), analysis: { state: "waiting" as const } }], more: false, unread: false };
   expect(renderToStaticMarkup(<Failures env={QD} failures={failures} />)).toContain('href="/runs/t1?env=qd"');
   expect(renderToStaticMarkup(<Failures env={QA} failures={failures} />)).toContain('href="/runs/t1"');
@@ -56,9 +60,9 @@ test("전환하는 동안 전의 환경에 딸린 머리글은 닿지 못하게 
   const inert = () => parts.map((one) => one.inert);
   const thaw = freezeAround(link);
   expect(inert()).toEqual([true, false, true, true]);
-  // 연달아 누르면 앞의 것을 풀고 다시 막는다. 끝나면 모두 풀린다.
-  thaw();
+  // 연달아 누르면 새 전환이 막은 뒤에 앞의 전환이 풀 수 있다. 모두 끝나야 풀린다.
   const last = freezeAround(link);
+  thaw();
   expect(inert()).toEqual([true, false, true, true]);
   last();
   expect(inert()).toEqual([false, false, false, false]);

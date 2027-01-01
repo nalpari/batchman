@@ -6,13 +6,21 @@ import { createPortal } from "react-dom";
 import { Busy } from "./busy";
 import styles from "./env-switch.module.css";
 
-/** 전환 버튼 옆의 것(로고, 저장소, 수집, AWS 로그인)에 누르거나 초점을 옮기거나 제출하지 못하게 한다. 되돌리는 함수를 준다. */
+/** 막고 있는 전환의 수. 연달아 누르면 새 전환이 막은 뒤에 앞의 전환이 푼다. */
+const holds = new WeakMap<HTMLElement, number>();
+function hold(one: HTMLElement, more: 1 | -1) {
+  const now = (holds.get(one) ?? 0) + more;
+  holds.set(one, now);
+  one.inert = now > 0;
+}
+
+/** 전환 버튼 옆의 것(로고, AWS 로그인, 내 계정, 설정)에 누르거나 초점을 옮기거나 제출하지 못하게 한다. 되돌리는 함수를 준다. */
 export function freezeAround(link: Element) {
   const nav = link.closest("nav")!;
   const others = [...nav.parentElement!.children].filter((one): one is HTMLElement => one !== nav);
-  for (const one of others) one.inert = true;
+  for (const one of others) hold(one, 1);
   return () => {
-    for (const one of others) one.inert = false;
+    for (const one of others) hold(one, -1);
   };
 }
 

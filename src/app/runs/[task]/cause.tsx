@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import type { Analysis, getFailure } from "@/lib/analyses";
+import { type Analysis, type getFailure, isUnfinished } from "@/lib/analyses";
 import type { analyzeBlock } from "@/lib/analyze";
-import { type Point, PROMPT_WITHHELD } from "@/lib/openrouter";
+import { type Point, PROMPT_WITHHELD } from "@/lib/diagnose";
 import { REPO_KINDS } from "@/lib/repo-client";
 import { failureReason } from "@/lib/run-lanes";
 import { dateTime } from "../../lead";
+import { OpenSettings } from "../../settings";
 import styles from "./cause.module.css";
 import { Prompt } from "./prompt";
 
@@ -13,8 +14,8 @@ export type Failure = Exclude<Awaited<ReturnType<typeof getFailure>>, null | "er
 // 데이터베이스에서 온 이름으로 찾으므로 객체 대신 Map을 쓴다.
 const ERROR = new Map([
   ["aws", "AWS에서 로그를 읽지 못했습니다."],
-  ["key", "분석하던 PC의 AI 분석 키가 거절됐습니다."],
-  ["credit", "OpenRouter 잔액이 부족합니다."],
+  ["key", "분석하던 PC에서 AI 프로그램을 찾지 못했거나 로그인이 풀렸습니다."],
+  ["credit", "분석하던 AI 구독의 한도가 찼습니다."],
   ["cancelled", "분석하는 중에 멈췄습니다."],
   ["nolog", "이 실행의 로그를 찾지 못했습니다."],
   ["long", "로그가 너무 길거나 읽는 데 오래 걸려 분석하지 못했습니다."],
@@ -48,15 +49,16 @@ function Cited({ text, lines, numbers }: Point & { numbers: Map<number, number> 
 
 type Blocked = ReturnType<typeof analyzeBlock>;
 export const BLOCKED: Record<NonNullable<Blocked>, string> = {
-  nokey: "이 PC에는 AI 분석 키가 없습니다. 키가 있는 PC에서 분석하면 여기에 나옵니다.",
-  key: "이 PC의 AI 분석 키가 거절됐습니다. OPENROUTER_API_KEY를 확인하고 batchman을 다시 켜세요.",
-  credit: "이 PC의 키로 쓸 수 있는 OpenRouter 잔액이 없습니다. 잔액을 채우고 batchman을 다시 켜세요.",
+  nochoice: "이 PC에서 분석할 AI를 고르지 않았습니다. AI를 고른 PC에서 분석하면 여기에 나옵니다.",
+  install: "고른 AI 프로그램을 이 PC에서 찾지 못했습니다. 설치한 뒤 설정에서 다시 확인하세요.",
+  login: "고른 AI에 구독 계정으로 로그인해야 합니다. API 키로 로그인한 것은 쓰지 않습니다. 로그인한 뒤 설정에서 다시 확인하세요.",
+  limit: "고른 AI의 구독 한도가 찼습니다. 다른 AI를 고르거나 나중에 설정에서 다시 확인하세요.",
   sql: "분석을 저장할 준비가 되지 않았습니다. Supabase의 SQL Editor에서 supabase/migrations/20261228013000_analyses.sql을 다시 실행하세요.",
 };
 
 /** 결과가 없을 때의 제목과 설명. */
-function describe(analysis: Exclude<Analysis, { state: "done" }>, blocked: Blocked): [title: string, text: string] {
-  const next = blocked ? BLOCKED[blocked] : "다음 수집이 끝나면 분석합니다.";
+function describe(analysis: Exclude<Analysis, { state: "done" }>, blocked: Blocked, auto: boolean): [title: string, text: string] {
+  const next = blocked ? BLOCKED[blocked] : auto ? "다음 수집이 끝나면 분석합니다." : "이 PC의 자동 분석이 꺼져 있습니다.";
   switch (analysis.state) {
     case "analyzing":
       return ["로그에서 원인을 찾고 있습니다", "끝나면 이 화면에 원인과 로그 근거가 나옵니다."];
@@ -74,8 +76,8 @@ function describe(analysis: Exclude<Analysis, { state: "done" }>, blocked: Block
   }
 }
 
-/** 실패한 실행의 원인, 로그 근거, 확인한 점이나 확인하지 못한 점, 수정 프롬프트. AI가 쓴 글은 모두 글자로만 보인다. `redo`는 다시 받는 버튼. */
-export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: Blocked; redo?: ReactNode }) {
+/** 실패한 실행의 원인, 로그 근거, 확인한 점이나 확인하지 못한 점, 수정 프롬프트. AI가 쓴 글은 모두 글자로만 보인다. `local`은 이 PC에서 켠 앱인지, `redo`는 다시 받는 버튼. */
+export function Cause({ failure, blocked, auto = true, local = false, redo }: { failure: Failure; blocked: Blocked; auto?: boolean; local?: boolean; redo?: ReactNode }) {
   const { name, stoppedAt, ended, unread, points, unknowns, confirmed, source, prompt, evidence, model, analyzedAt } = failure;
   const analysis = failure.analysis;
   const done = analysis.state === "done";
@@ -83,7 +85,7 @@ export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: B
     ? [analysis.title, ""]
     : unread
       ? ["분석 결과를 불러오지 못했습니다", "supabase/migrations/20261228013000_analyses.sql을 실행했는지 확인하고 새로고침하세요."]
-      : describe(analysis, blocked);
+      : describe(analysis, blocked, auto);
   const dropped = points[0]?.dropped;
   const numbers = new Map(evidence.map(({ n }, i) => [n, i + 1]));
 
@@ -96,6 +98,7 @@ export function Cause({ failure, blocked, redo }: { failure: Failure; blocked: B
         <h1>{title}</h1>
         <div className={styles.why}>
           {text && <p>{text}</p>}
+          {local && blocked && blocked !== "sql" && !unread && analysis.state !== "analyzing" && isUnfinished(analysis) && <OpenSettings blocked={blocked} />}
           {done &&
             points.map((point, i) => <Cited key={i} {...point} numbers={numbers} />)}
         </div>

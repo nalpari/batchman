@@ -4,6 +4,9 @@ import { summarize } from "./run-summary";
 
 const DAY = 24 * 60 * 60_000;
 
+/** 이 PC의 시계가 데이터베이스보다 느릴 수 있는 만큼. 이보다 앞선 수집 시각은 시계가 빠른 PC가 남긴 것이다. */
+const CLOCK_GAP = 5 * 60_000;
+
 /** 화면의 기준 시각. 실행의 끝난 시각이 초 단위라 초 단위로 맞춘다. */
 export const currentTime = () => new Date(Math.floor(Date.now() / 1000) * 1000);
 
@@ -24,16 +27,18 @@ export async function getRecentRuns(env: string, now: Date) {
 
   const error = lanes.error ?? environment.error;
   if (error) {
-    console.error("실행 기록 조회 실패", { code: error.code, message: error.message });
+    console.error("실행 기록 조회 실패", error.code);
     return null;
   }
 
   const rows = endedBefore(lanes.data, now);
-  const last = environment.data?.last_collected_at;
+  const written = environment.data?.last_collected_at;
+  const last = written ? new Date(written) : null;
   return {
     rows,
     summary: summarize(toCounts(rows)),
-    lastCollectedAt: last ? new Date(last) : null,
+    // 미래의 시각이면 언제 수집했는지 모르는 것이다.
+    lastCollectedAt: last && last.getTime() - now.getTime() <= CLOCK_GAP ? last : null,
     now,
   };
 }

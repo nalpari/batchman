@@ -20,16 +20,17 @@ export function readEnv(vars: NodeJS.ProcessEnv, code: string, prefix = `BATCH_$
 
 export function readConfig(vars: NodeJS.ProcessEnv) {
   const need = reader(vars);
+  const codes = need("BATCH_ENVS")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!codes.length) throw new Error("환경변수 BATCH_ENVS에 환경 이름이 없습니다. collector/.env를 확인하세요.");
 
   // AWS SDK가 AWS_PROFILE을 직접 읽는다. 서버에서는 역할을 쓰므로 비어 있어도 된다.
   return {
     supabaseUrl: need("SUPABASE_URL"),
     supabaseSecretKey: need("SUPABASE_SECRET_KEY"),
     region: need("AWS_REGION"),
-    envs: need("BATCH_ENVS")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((code) => readEnv(vars, code)),
+    envs: codes.map((code) => readEnv(vars, code)),
   };
 }

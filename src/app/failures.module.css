@@ -1,6 +1,8 @@
 /* docs/design/motion/detail.html의 지난 기록 목록에서 옮겼다. */
 .failures { padding-top: 72px; }
 .failures h2 { font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.3; }
+.blocked { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 8px; }
+.blocked button { min-height: 36px; padding: 0 12px; }
 .failures ul { margin: 16px 0 12px; border-top: 1px solid var(--ink); }
 .failures a { display: grid; grid-template-columns: 124px minmax(0, 260px) minmax(0, 1fr); align-items: baseline; gap: 4px 20px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .failures a > * { overflow-wrap: anywhere; }

@@ -76,9 +76,7 @@ declare
   v_until timestamptz;
   v_result jsonb;
 begin
-  if not public.is_allowed_user() or auth.uid() is null
-    or not exists (select 1 from public.environments where code = p_env and app_collect)
-  then
+  if not public.is_allowed_user() or auth.uid() is null then
     raise exception '수집할 수 없는 사람이거나 환경입니다.' using errcode = '42501';
   end if;
 
@@ -89,6 +87,14 @@ begin
   update public.collections
   set status = 'FAILED', finished_at = v_now, error = 'expired'
   where env = p_env and status = 'RUNNING' and started_at <= v_now - interval '10 minutes';
+
+  -- 누가 닫는 중이면 끝날 때까지 기다렸다가 닫힌 것으로 본다. finish_collection()과 같은 순서로 잠가 서로 기다리지 않게 한다.
+  perform 1 from public.environments where code = p_env and app_collect for no key update;
+  if not found then
+    raise exception '수집할 수 없는 사람이거나 환경입니다.' using errcode = '42501';
+  end if;
+  -- 기다리는 사이에 끝난 수집을 미래의 것으로 보지 않게 다시 읽는다.
+  v_now := clock_timestamp();
 
   if exists (select 1 from public.collections where env = p_env and status = 'RUNNING') then
     return jsonb_build_object('skipped', 'running', 'retry_in', 60);
@@ -359,6 +365,8 @@ begin
       redo_lease = null, redo_by = null, redo_started_at = null, redo_error = null
   where env = p_env and task_id = p_task_id and lease = p_lease and analyzed_by = auth.uid()
     and status = 'ANALYZING' and started_at > v_now - interval '10 minutes'
+    -- 10분이 되는 순간에 누가 버튼으로 다시 받기 시작했으면 그쪽에 맡긴다. 여기서 끝내면 그 잠금을 지운다.
+    and redo_lease is null
     and env in (select code from public.environments where app_collect);
   if found then
     return true;

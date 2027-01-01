@@ -162,8 +162,28 @@ const EN_IMPERATIVE = /\b(?:please|should|must|then|and|need to|have to|try to|c
 const EN_ORDER =
   /(?:^\s*|\bplease\s+|\b(?:should|can|could|may|must|need to|have to)\s+|\b(?:recommend|suggest)\w*\s+(?:to\s+|that\s+you\s+)?)(?:run|execut|launch|trigger|start)\w*\s+(?:the|this|it|your|batch|job)\b/i;
 
-/** 보이지 않는 글자나 꾸밈 기호, 태그를 끼워 피하지 못하게 한다. */
-const flat = (text: string) => text.normalize("NFKC").replace(/\p{Cf}|<[^<>]*>|[*_~`#]/gu, "");
+/**
+ * 보이지 않는 글자나 꾸밈 기호, 태그를 끼워 피하지 못하게 한다.
+ * 화면과 복사할 글에는 꺾쇠 안의 글도 그대로 나가므로, 태그를 뺀 것과 꺾쇠만 뺀 것을 모두 본다.
+ * 꺾쇠만 뺄 때는 띄운 것(`<run the job>`)과 붙인 것(`re<run>`)이 다르게 읽혀 둘 다 본다.
+ */
+function flat(text: string) {
+  const bare = text.normalize("NFKC").replace(/[\p{Cf}*_~`#]/gu, "");
+  return [withoutTags(bare), bare.replace(/[<>]/g, " "), bare.replace(/[<>]/g, "")];
+}
+/** 겹친 꺾쇠까지 짝을 맞춰 안의 글과 함께 뺀다. 정규식을 되풀이하면 많이 겹친 글에서 오래 걸린다. */
+function withoutTags(text: string) {
+  const kept: string[] = [];
+  const opened: number[] = [];
+  for (const char of text) {
+    if (char === ">" && opened.length) kept.length = opened.pop()!;
+    else {
+      if (char === "<") opened.push(kept.length);
+      kept.push(char);
+    }
+  }
+  return kept.join("");
+}
 const pack = (sentence: string) => sentence.replace(/[^\p{L}\p{N},]+/gu, "");
 
 /** 다시 실행한다는 말이 있고, 금지나 지난 일, 코드의 설명이 아니면 걸린 규칙. */
@@ -190,7 +210,7 @@ function mentionRule(sentence: string) {
 
 /** 읽는 사람에게 다시 실행하라고 하는 말이면 걸린 규칙의 이름, 아니면 null. */
 export function rerunRule(text: string) {
-  for (const sentence of flat(text).split(/[.!?\n;]+/)) {
+  for (const sentence of flat(text).flatMap((one) => one.split(/[.!?\n;]+/))) {
     const rule = ORDER.test(pack(sentence)) ? "실행을 시키는 말" : mentionRule(sentence);
     if (rule) return rule;
   }
@@ -238,8 +258,7 @@ function strictRule(sentence: string) {
  */
 export function unsafeRule(text: string) {
   // 문장 가운데서 줄을 바꿔 피하지 못하게 이어 붙인 글도 본다.
-  const whole = flat(text);
-  for (const one of [whole, whole.replace(/\n/g, " ")]) {
+  for (const one of flat(text).flatMap((whole) => [whole, whole.replace(/\n/g, " ")])) {
     // `A.java:41`이나 `.env`의 점에서 잘리면 앞의 지시와 뒤의 "고쳐 주세요"가 떨어진다. 점마다 자른 것과 문장의 끝에서만 자른 것을 모두 본다.
     for (const sentence of [...one.split(/[.!?;](?=\s|$)|\n+/), ...one.split(/[.!?\n;]+/)]) {
       const rule = strictRule(sentence);

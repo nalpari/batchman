@@ -74,7 +74,9 @@ export function openGithub(name: string, token: string | null, check = () => {})
   const tree = (ref: string, signal: AbortSignal) =>
     once(trees, ref, async () => {
       const body = await (await get(name, `git/trees/${ref}?recursive=1`, JSON_TYPE, signal)).json().catch(() => null);
-      const list: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown; size?: unknown }[] = Array.isArray(body?.tree) ? body.tree : [];
+      // 잘린 목록에서는 같은 이름의 다른 파일이 빠졌는지 알 수 없다.
+      if (!Array.isArray(body?.tree) || body.truncated) throw new RepoError("failed");
+      const list: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown; size?: unknown }[] = body.tree;
       return new Map(
         list
           .filter(({ path, type, mode, sha, size }) => type === "blob" && /^100\d{3}$/.test(String(mode)) && /^[0-9a-f]{40,64}$/.test(String(sha)) && typeof path === "string" && isPath(path) && Number(size) <= MAX_FILE)

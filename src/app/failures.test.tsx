@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { PROMPT_WITHHELD } from "@/lib/openrouter";
+import { PROMPT_WITHHELD } from "@/lib/diagnose";
 import { ENVS } from "@/lib/envs";
 import { Failures } from "./failures";
 import { Cause } from "./runs/[task]/cause";
@@ -16,6 +16,10 @@ test("실패한 실행마다 원인 한 줄이나 상태를 보이고 상세로 
   expect(html).toContain("&lt;b&gt;원인&lt;/b&gt;");
   expect(text(html)).toContain("1월 1일 18:00 aJob 분석 중 최근 50건만 보입니다.");
   expect(renderToStaticMarkup(<Failures env={ENVS[1]} failures={{ ...failures, items: [] }} />)).toBe("");
+  for (const [blocked, expected] of [["nochoice", "AI를 고르지 않았습니다. AI를 고른 PC에서 분석하면 여기에 나옵니다. AI를 골라 주세요"], ["limit", "한도가 찼습니다. 다른 AI를 고르거나 나중에 설정에서 다시 확인하세요. AI 설정 열기"]] as const) {
+    expect(text(renderToStaticMarkup(<Failures env={ENVS[1]} failures={failures} blocked={blocked} />))).toContain(expected);
+  }
+  expect(renderToStaticMarkup(<Failures env={ENVS[1]} failures={failures} blocked="sql" />)).not.toContain("<button");
   expect(text(renderToStaticMarkup(<Failures env={ENVS[1]} failures={{ ...failures, unread: true }} />))).toContain("분석 결과를 불러오지 못했습니다.");
   expect(renderToStaticMarkup(<Failures env={ENVS[1]} failures={null} />)).toContain("불러오지 못했습니다");
 });
@@ -76,11 +80,12 @@ test("수정 프롬프트는 확인하지 못한 점 아래에 글자로만 보�
 test.each([
   [{ state: "analyzing" }, null, "로그에서 원인을 찾고 있습니다"],
   [{ state: "waiting" }, null, "다음 수집이 끝나면 분석합니다."],
-  [{ state: "waiting" }, "nokey", "이 PC에는 AI 분석 키가 없습니다."],
-  [{ state: "failed", error: "credit", final: false }, null, "OpenRouter 잔액이 부족합니다. 다음 수집이"],
+  [{ state: "waiting" }, "nochoice", "이 PC에서 분석할 AI를 고르지 않았습니다."],
+  [{ state: "failed", error: "credit", final: false }, null, "분석하던 AI 구독의 한도가 찼습니다. 다음 수집이"],
   [{ state: "failed", error: "constructor", final: true }, null, "분석하는 중에 문제가 생겼습니다. 더 분석하지 않습니다."],
-  [{ state: "waiting" }, "key", "이 PC의 AI 분석 키가 거절됐습니다."],
-  [{ state: "waiting" }, "credit", "이 PC의 키로 쓸 수 있는 OpenRouter 잔액이 없습니다."],
+  [{ state: "waiting" }, "install", "고른 AI 프로그램을 이 PC에서 찾지 못했습니다."],
+  [{ state: "waiting" }, "login", "고른 AI에 구독 계정으로 로그인해야 합니다. API 키로 로그인한 것은 쓰지 않습니다."],
+  [{ state: "waiting" }, "limit", "고른 AI의 구독 한도가 찼습니다."],
   [{ state: "waiting" }, "sql", "SQL Editor에서"],
   [{ state: "nolog" }, null, "시작하지 못해 로그가 없습니다"],
   [{ state: "old" }, null, "지난 24시간 안에 실패한 실행만 자동으로 분석합니다."],
@@ -88,6 +93,18 @@ test.each([
   const shown = text(renderToStaticMarkup(<Cause failure={{ ...failure, analysis }} blocked={blocked} />));
   expect(shown).toContain(expected);
   expect(shown).not.toContain("로그 근거 ");
+});
+
+test("막힌 자리에는 이 PC에서 켠 앱일 때만 설정을 여는 버튼을 둔다", () => {
+  const has = (more: object) => renderToStaticMarkup(<Cause failure={{ ...failure, analysis: { state: "waiting" } }} blocked="login" local {...more} />).includes("AI 설정 열기");
+  expect([has({}), has({ local: false }), has({ blocked: null }), has({ blocked: "sql" }), has({ failure })]).toEqual([true, false, false, false, false]);
+  expect(has({ failure: { ...failure, analysis: { state: "old" } } })).toBe(false);
+});
+
+test("자동 분석을 껐으면 다음 수집 때 분석한다고 하지 않는다", () => {
+  const shown = text(renderToStaticMarkup(<Cause failure={{ ...failure, analysis: { state: "waiting" } }} blocked={null} auto={false} />));
+  expect(shown).toContain("이 PC의 자동 분석이 꺼져 있습니다.");
+  expect(shown).not.toContain("다음 수집이 끝나면");
 });
 
 test("다시 받지 못했으면 이유를 말하고 이전 결과를 그대로 보인다", () => {

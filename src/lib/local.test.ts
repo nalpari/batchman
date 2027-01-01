@@ -65,8 +65,18 @@ test("켜고 이 PC에서 접속했을 때만 허용한다", async () => {
   expect(await ask({ host: "evil.example:3000" })).toBe(false);
 });
 
-test.each([undefined, "", "0", "false"])("환경변수가 %j이면 꺼져 있다", async (value) => {
+test("개발 서버에서는 저절로 켜지고, 그래도 이 PC의 요청만 허용한다", async () => {
+  vi.stubEnv("BATCHMAN_LOCAL", undefined);
+  vi.stubEnv("NODE_ENV", "development");
+  (await import("./local")).markLocalRequests();
+  expect(await ask()).toBe(true);
+  expect(await ask({ via: "1.1 proxy" })).toBe(false);
+  expect(await ask({ host: "evil.example:3000" })).toBe(false);
+});
+
+test.each([undefined, "", "0", "false"])("배포용 실행에서 환경변수가 %j이면 꺼져 있다", async (value) => {
   vi.stubEnv("BATCHMAN_LOCAL", value);
+  vi.stubEnv("NODE_ENV", "production");
   (await import("./local")).markLocalRequests();
   expect(await ask()).toBe(false);
 });

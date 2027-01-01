@@ -14,7 +14,22 @@ const MAX_GAP = 50 * MINUTE;
  */
 const LOG_GRACE = 15 * MINUTE;
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/**
+ * 오류를 분류한 이름. 원문에는 계정 번호나 ARN이 들어 있을 수 있어 데이터베이스에도 콘솔에도 남기지 않는다.
+ * 이름은 앱의 `src/lib/collect.ts`와 같다. 앞의 두 가지는 수집기가 던지는 문구다.
+ */
+function reasonOf(error: unknown) {
+  const { name, message } = error instanceof Error ? error : { name: "", message: "" };
+  if (/^(Supabase|environments) /.test(message)) return "save";
+  if (/컨테이너 .*설정을 확인하세요/.test(message)) return "config";
+  if (/^(ClusterNotFound|ResourceNotFound|InvalidParameter)Exception$/.test(name)) return "config";
+  if (/^AccessDenied(Exception)?$/.test(name)) return "denied";
+  // SDK는 로그인 중 난 네트워크 오류도 자격 증명 오류로 감싸므로 먼저 본다.
+  if (/ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|TimeoutError|socket hang up/.test(`${name} ${message}`)) return "unreachable";
+  if (/^(CredentialsProviderError|TokenProviderError|ExpiredToken(Exception)?|InvalidClientTokenId|UnrecognizedClientException|UnauthorizedException)$/.test(name)) return "aws";
+  return "failed";
+}
+const nameOf = (error: unknown) => (error instanceof Error ? error.name : "");
 
 /** 환경 하나를 한 번 수집한다. 앱은 이것만 부른다. */
 export async function collectEnv(env: BatchEnv, aws: Aws, store: Store, now: Date) {
@@ -91,10 +106,11 @@ export async function collectAll(envs: BatchEnv[], aws: Aws, store: Store, now =
       );
     } catch (error) {
       ok = false;
-      console.error(`${now.toISOString()} ${env.code}: 수집 실패: ${message(error)}`);
+      const reason = reasonOf(error);
+      console.error(`${now.toISOString()} ${env.code}: 수집 실패: ${reason} ${nameOf(error)}`);
       await store
-        .markFailed(env.code, message(error))
-        .catch((e) => console.error(`${env.code}: 실패 기록도 남기지 못함: ${message(e)}`));
+        .markFailed(env.code, reason)
+        .catch((e) => console.error(`${env.code}: 실패 기록도 남기지 못함: ${reasonOf(e)} ${nameOf(e)}`));
     }
   }
   return ok;
