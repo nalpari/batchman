@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+* **Update**: 잘린 XML 뒤의 오류를 남기는 규칙과, 닫히는 곳을 모르는 본문을 오류 문구에서 끝내는 것, API 키로 로그인한 AI 프로그램을 쓰지 않는 것, 프로그램마다 구분하는 방법과 한계를 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: AWS 로그인을 계정마다 따로 저장하는 것, 연결 끊기와 키 지우기가 보고 있는 환경의 계정에만 적용되는 것, 전에 쓰던 파일과 저장소 항목을 읽는 방법, 새로 생긴 한계를 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영. [실행 기록 수집](development/collector.md)과 [AI 원인 분석](development/ai-analysis.md)도 맞춤.
 * **Update**: `main`의 2026-12-29 변경을 합침. 수집을 환경마다 따로 진행하는 규칙은 [실행 기록 수집](development/collector.md)에 살리고, 전용 프로필(`BATCH_<환경>_PROFILE`) 로그인은 계정 번호로 프로필을 찾는 [지금 방식](development/aws-connection.md#환경마다-다른-계정)이 대신함.
 
