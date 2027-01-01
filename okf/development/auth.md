@@ -28,7 +28,7 @@ sources:
 | --- | --- |
 | `src/proxy.ts` | 세션 갱신, 로그인하지 않은 요청을 `/login`으로 보냄 |
 | `src/lib/supabase/{client,server,proxy}.ts` | 브라우저, 서버, proxy용 Supabase 클라이언트 |
-| `src/lib/auth.ts` | `getAllowedUser()`: 로그인과 허용 여부 확인 |
+| `src/lib/auth.ts` | `getAllowedUser()`: 로그인과 허용 여부 확인. `leave()`: 세션을 지우고 그 사람이 읽은 [배치 설정](collector.md#배치-설정)을 버림 |
 | `src/app/auth/callback/route.ts` | 로그인 마무리, 취소와 오류 처리 |
 | `src/app/auth/denied/route.ts` | 허용이 풀린 사람의 세션을 지움 |
 | `src/app/account.tsx` | 머리글의 내 계정. 이름, 이메일, 로그아웃 버튼 |

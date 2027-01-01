@@ -110,14 +110,19 @@ AWS 로그인에는 `logs:FilterLogEvents`와 `logs:GetLogEvents` 권한이 있�
 
 # 저장소 연결
 
-설정의 "코드 저장소"에서 CodeCommit이나 GitHub를 고르고 주소를 넣는다.[^repo] 코드를 읽을 수 있는지 확인한 뒤에 바꾼다. 한 PC에 하나만 연결하고, 그 PC가 하는 분석에만 쓴다.
+[배치 설정](collector.md#배치-설정)에 `CODE_REPO`가 있으면 AWS에 로그인한 것만으로 분석할 때 쓴다. CodeCommit만 된다. ARN을 권한다. 이름이나 HTTPS 주소만 적으면 어느 계정의 것인지 몰라 QA의, 없으면 QD의 계정에서 찾는다. 비어 있으면 코드 없이 분석한다.
+
+다른 저장소를 쓰려면 설정의 "코드 저장소"에서 "다른 저장소 쓰기"를 열고 CodeCommit이나 GitHub의 주소를 넣는다.[^repo] 코드를 읽을 수 있는지 확인한 뒤에 바꾼다. 한 PC에 하나만 연결하고, 그 PC가 하는 분석에만 쓴다. 연결한 것이 있으면 팀 설정보다 먼저 쓰고, 끊으면 팀 설정으로 돌아간다.
+
+- "코드도 함께 보기"를 끄면 어느 저장소의 코드도 읽지도 보내지도 않는다. PC마다 `~/.batchman/code.json`에 적고 처음에는 켜져 있다. 파일이 깨졌거나 읽지 못하면 끈 것으로 본다. 연결 확인(`isConnected()`)에 함께 넣어, 분석하는 도중에 꺼도 다음 요청과 AI에 보내기 직전에 멈춘다.
+- 설정의 "코드 저장소"를 열면 지금 볼 저장소를 읽을 수 있는지 한 번 확인하고, 못 읽으면 이유를 보인다. 라이브에만 쓰는 AWS 계정의 저장소는 [쓰지 않는다](aws-connection.md#자격-증명을-찾는-방법).
 
 | 종류 | 주소 | 읽는 권한 |
 | --- | --- | --- |
-| CodeCommit | `https://git-codecommit.<리전>.amazonaws.com/v1/repos/<이름>`. 이름만 적으면 `AWS_REGION`을 쓴다. | 앱의 [AWS 로그인](aws-connection.md). `codecommit:GetRepository`, `codecommit:GetFolder`, `codecommit:GetFile`이 있어야 한다. |
+| CodeCommit | `https://git-codecommit.<리전>.amazonaws.com/v1/repos/<이름>` 또는 ARN. 이름만 적으면 `AWS_REGION`을 쓴다. | 앱의 [AWS 로그인](aws-connection.md). `codecommit:GetRepository`, `codecommit:GetFolder`, `codecommit:GetFile`이 있어야 한다. |
 | GitHub | `https://github.com/<소유자>/<이름>` 또는 `<소유자>/<이름>` | 공개 저장소는 없어도 된다. 비공개면 fine-grained 토큰에 그 저장소와 `Contents: Read-only`만 준다.[^github] |
 
-- 고른 저장소는 `~/.batchman/repo.json`에 적는다. GitHub 토큰은 OS 자격 증명 저장소의 서비스 `batchman`, 계정 `github-token`에만 둔다. 파일, 로그, 응답, 화면에 넣지 않는다. 다른 저장소로 바꾸거나 끊으면 지우고, 지우지 못하면 바꾸지 않는다. 동시에 들어온 연결과 끊기는 차례로 하고, 늦은 쪽은 `changed`로 답한다.
+- 연결한 저장소는 `~/.batchman/repo.json`에 적는다. GitHub 토큰은 OS 자격 증명 저장소의 서비스 `batchman`, 계정 `github-token`에만 둔다. 파일, 로그, 응답, 화면에 넣지 않는다. 다른 저장소로 바꾸거나 끊으면 지우고, 지우지 못하면 바꾸지 않는다. 동시에 들어온 연결과 끊기는 차례로 하고, 늦은 쪽은 `changed`로 답한다.
 - 동작은 [`POST /aws`](aws-connection.md#api)의 `repo`와 `repo-off`로 들어온다. 가드는 AWS 로그인과 같다.
 - 주소에서는 리전과 이름만 뽑아 쓴다. 요청은 AWS SDK와 `https://api.github.com/repos/…`로만 가고, 옮겨 가라는 답은 따르지 않는다. 읽기만 한다.
 
@@ -147,10 +152,10 @@ pnpm analyze:try <태스크 ID> --at <실행이 멈춘 시각>
 
 - 앱과 같은 코드로 로그를 읽고, 가리고, AI에 묻는다. 터미널에 크기, AI에 보낸 가린 로그 전체, 확인을 통과한 답, 모델과 걸린 시간을 찍는다. 무엇이 가려지고 무엇이 남는지 볼 때 쓴다.
 - DB에 쓰지 않고, 시도 횟수나 10분 한도에도 넣지 않는다. 가리지 않은 로그와 설정값은 찍지 않는다.
-- `.env.local`의 값과 화면에서 고른 AWS 로그인(고르지 않았으면 `AWS_PROFILE`)을 쓴다. 로그의 보관 기간 안이면 며칠 지난 실행도 된다.
+- 배치 설정은 `.env.local`에서 앱과 같은 이름(`AWS_REGION`, `BATCH_<환경>_*`, `CODE_REPO`)으로 읽는다. 구글 로그인 없이 돌기 때문이다. 계정 번호(`_ACCOUNT`)도 있어야 한다. AWS는 화면에서 고른 로그인이나 그 계정의 SSO 프로필을 쓴다. 로그의 보관 기간 안이면 며칠 지난 실행도 된다.
 - `--at`은 `2026-01-02T14:05:07+09:00` 꼴이다. 그 앞 두 시간과 뒤 5분에서 찾는다. 빼면 지난 14일에서 찾아 오래 걸릴 수 있다.
-- `--env qd`나 `--env live`로 다른 [환경](collector.md#환경)의 실행을 본다. 빼면 QA다. 그 환경에 계정 번호를 정해 두었으면 그 계정인 것이 확인됐을 때만 로그를 읽는다.
-- 저장소를 연결했으면 보내는 소스, 확인한 점, 수정 프롬프트도 찍는다. DB를 보지 않아 실행한 커밋을 모르므로, 알면 `--commit <이미지 태그>`로 준다.
+- `--env qd`나 `--env live`로 다른 [환경](collector.md#환경)의 실행을 본다. 빼면 QA다. 그 환경의 계정인 것이 확인됐을 때만 로그를 읽는다.
+- 볼 저장소가 있고 코드 보기를 끄지 않았으면 보내는 소스, 확인한 점, 수정 프롬프트도 찍는다. DB를 보지 않아 실행한 커밋을 모르므로, 알면 `--commit <이미지 태그>`로 준다.
 - 돌릴 때마다 설정에서 고른 AI에 실제로 묻는다. 고르지 않았거나 로그인이 풀렸으면 가린 로그까지만 보인다.
 
 # 흐름

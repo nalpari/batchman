@@ -2,6 +2,8 @@
 
 ## 2026-12-31
 
+* **Update**: 기억한 SSO 프로필이 통하지 않을 때 "다른 프로필로 로그인"으로 다시 고르는 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 배치 설정을 `.env.local`에서 Supabase의 `env` 표로 옮긴 것을 [실행 기록 수집](development/collector.md)에, 계정 번호로 SSO 프로필을 찾고 Key를 계정이 같은 환경에서만 쓰는 것, 개발 서버에서 저절로 켜는 것, `AWS_PROFILE`과 `BATCH_<환경>_PROFILE`을 없앤 것, 프로필 파일을 동기로 읽는 이유를 [AWS 연결 상태와 로그인](development/aws-connection.md)에, `CODE_REPO`와 "코드도 함께 보기"를 [AI 원인 분석](development/ai-analysis.md)에 반영. [로그인과 접근 확인](development/auth.md)과 [batchman](projects/batchman.md)도 맞춤.
 * **Update**: `start_collection()`이 환경 행을 잠근 뒤 시각을 다시 읽는 것을 [실행 기록 수집](development/collector.md)에 반영.
 * **Update**: AI 설정을 읽지 못했을 때와 화면이 끊은 요청일 때 저장하지 않는 것, "하던 분석"을 AI에 첫 글을 보낸 때부터로 보는 것, 꺾쇠로 쪼갠 지시를 찾는 것, 로그 스트림 하나가 없어진 실행만 건너뛰는 것을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 배치 인자에 든 문구를 판정에 쓰지 않고, 잡의 시작과 완료를 기록 하나씩 세는 것을 [실행 기록 수집](development/collector.md)에 반영.

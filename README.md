@@ -60,8 +60,8 @@ flowchart LR
 
 배치 기록을 읽을 권한을 얻습니다.
 
-- 화면에서 SSO 로그인을 고르면 PC의 AWS 명령(`aws sso login`)을 대신 실행합니다.
-- Key로 로그인하면 키는 Windows 자격 증명 관리자에 보관합니다. 파일이나 Supabase에는 넣지 않습니다.
+- 화면에서 SSO 로그인을 고르면 PC의 AWS 명령(`aws sso login`)을 대신 실행합니다. 보고 있는 환경의 AWS 계정에 맞는 프로필을 스스로 찾습니다. 맞는 것이 여러 개일 때만 한 번 고릅니다.
+- Key로 로그인하면 키는 Windows 자격 증명 관리자에 보관합니다. 파일이나 Supabase에는 넣지 않습니다. 키의 계정과 같은 환경에서만 씁니다. SSO 프로필이나 AWS CLI가 없어도 됩니다.
 - AWS에는 읽기만 합니다. 배치를 켜거나 끄는 기능은 없습니다.
 
 ### 3. 수집
@@ -101,9 +101,11 @@ flowchart LR
 
 소스까지 보고 설명합니다.
 
-- 설정의 "코드 저장소"에 CodeCommit이나 GitHub 저장소 주소를 넣으면, 오류가 난 줄의 앞뒤 소스 20줄씩을 읽어 AI에 같이 보냅니다. 소스에서는 비밀번호나 키 같은 비밀 값을 가립니다.
+- 관리자가 팀 설정에 CodeCommit 저장소를 적어 두면 AWS에 로그인한 것만으로 연결됩니다. 다른 저장소를 쓰려면 설정의 "코드 저장소"에 CodeCommit이나 GitHub 주소를 넣습니다. 내 PC에서는 이것을 먼저 씁니다.
+- 오류가 난 줄의 앞뒤 소스 20줄씩을 읽어 AI에 같이 보냅니다. 소스에서는 비밀번호나 키 같은 비밀 값을 가립니다.
 - 그러면 AI가 "확인한 점"과, 다른 AI에게 수정을 시킬 때 쓸 "수정 프롬프트"까지 써 줍니다. 저장소가 없어도 수정 프롬프트는 나오지만, 로그만 보고 예측한 것입니다.
-- 소스를 통째로 내려받지 않고, 필요한 파일만 그때그때 읽습니다. 연결 정보는 내 PC에만 저장됩니다.
+- 소스를 통째로 내려받지 않고, 필요한 파일만 그때그때 읽습니다. 직접 넣은 연결 정보는 내 PC에만 저장됩니다.
+- 설정의 "코드도 함께 보기"를 끄면 코드를 읽지도 보내지도 않습니다. 처음에는 켜져 있습니다.
 
 ### 7. AI 결과 다시 받기
 
@@ -116,9 +118,8 @@ flowchart LR
 QD, QA, 라이브를 바꿔 가며 봅니다.
 
 - 화면 위 버튼으로 환경을 고릅니다. 고른 환경은 주소 끝에 `?env=live`처럼 붙습니다. 아무것도 붙지 않으면 QA입니다.
-- 환경마다 "어느 클러스터, 어느 로그를 볼지"를 `.env.local`에 적어 둡니다.
-- 라이브는 다른 AWS 계정이라, 라이브용 프로필을 적어 두고 그 프로필로만 읽습니다. 이때는 Key가 아니라 SSO로 로그인합니다.
-- 계정 번호를 적어 두면 엉뚱한 계정을 읽으려 할 때 멈춥니다.
+- 환경마다 "어느 클러스터, 어느 로그를 볼지"는 관리자가 Supabase의 `env` 표에 한 번 적습니다. 팀원은 적을 것이 없습니다.
+- 환경마다 AWS 계정 번호를 적어 두고, 그 계정의 로그인으로만 읽습니다. 라이브가 다른 계정이면 라이브의 로그인을 다른 환경에 쓰지 않습니다.
 - 수집과 분석은 설정한 환경을 한꺼번에 돌립니다. 하나가 실패해도 나머지는 계속합니다.
 
 ### 9. 기다리는 동안의 표시
@@ -130,10 +131,10 @@ QD, QA, 라이브를 바꿔 가며 봅니다.
 
 | 정보 | 있는 곳 | 누가 보나 |
 | --- | --- | --- |
-| 배치 기록, AI 설명, 허용된 사람 목록 | Supabase | 팀 공용 |
+| 배치 기록, AI 설명, 허용된 사람 목록, 배치 설정 | Supabase | 팀 공용 (배치 설정은 관리자만 고칩니다) |
 | AWS 키, GitHub 토큰 | Windows 자격 증명 관리자 | 내 PC에만 |
-| 저장소 연결, AWS 로그인 선택, AI 선택 | `~/.batchman` 폴더 | 내 PC에만 |
-| 환경 설정 | `.env.local` 파일 | 내 PC에만 |
+| 직접 넣은 저장소 연결, 코드 보기 여부, AWS 로그인 선택, AI 선택 | `~/.batchman` 폴더 | 내 PC에만 |
+| Supabase 주소와 공개용 키 | `.env.local` 파일 | 내 PC에만 |
 
 로그 원문은 저장하지 않습니다. AI가 근거로 고른 줄만 가려서 Supabase에 남깁니다.
 
@@ -144,7 +145,7 @@ QD, QA, 라이브를 바꿔 가며 봅니다.
 - Node.js 24 이상
 - [pnpm](https://pnpm.io)
 - 허용된 사람 목록에 등록된 Google 계정
-- AWS CLI와 SSO 프로필 (SSO로 로그인할 때. 프로필은 `aws configure sso`로 만듭니다.)
+- AWS CLI와 볼 환경의 AWS 계정마다 SSO 프로필 (SSO로 로그인할 때. 프로필은 `aws configure sso`로 만듭니다.)
 - 로그인해 둔 AI 프로그램 하나: Claude Code, Codex, Antigravity CLI, Grok CLI (내 PC에서 AI 분석을 할 때)
 
 결과만 볼 팀원은 AWS와 AI 준비를 건너뛰어도 됩니다.
@@ -159,37 +160,14 @@ pnpm install
 
 ### 환경 변수
 
-저장소 폴더에 `.env.local` 파일을 만들고 아래 값을 넣습니다. 실제 값은 팀에서 받습니다. 이 파일은 커밋하지 않습니다.
+저장소 폴더에 `.env.local` 파일을 만들고 아래 두 줄을 넣습니다. 이 파일은 커밋하지 않습니다.
 
-| 이름 | 언제 필요한가 | 넣을 값 |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | 항상 | Supabase 프로젝트 주소 |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | 항상 | Supabase의 공개용(publishable) 키 |
-| `BATCHMAN_LOCAL` | AWS 연결, 수집, 분석 | `1` |
-| `AWS_REGION` | 수집, 분석 | AWS 리전. 모든 환경이 함께 씁니다. |
-| `AWS_PROFILE` | 선택 | 화면에서 로그인을 고르기 전에 쓸 프로필 이름 |
+| 이름 | 넣을 값 |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 주소 |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase의 공개용(publishable) 키 |
 
-볼 환경마다 아래 값도 넣습니다. `<환경>` 자리에는 `QD`, `QA`, `LIVE` 중 하나가 들어갑니다.
-
-| 이름 | 언제 필요한가 | 넣을 값 |
-| --- | --- | --- |
-| `BATCH_<환경>_CLUSTER` | 수집, 분석 | ECS 클러스터 이름 |
-| `BATCH_<환경>_FAMILY` | 수집, 분석 | 배치의 태스크 정의(family) 이름 |
-| `BATCH_<환경>_CONTAINER` | 수집, 분석 | 배치 컨테이너 이름 |
-| `BATCH_<환경>_LOG_GROUP` | 수집, 분석 | CloudWatch 로그 그룹 이름 |
-| `BATCH_<환경>_PROFILE` | 다른 AWS 계정의 환경 | 그 계정의 프로필 이름 |
-| `BATCH_<환경>_ACCOUNT` | 선택 (넣기를 권합니다) | 12자리 AWS 계정 번호. 다른 계정이면 읽지 않고 멈춥니다. |
-
-QA 환경의 예입니다. 값은 모두 지어낸 것입니다.
-
-```dotenv
-BATCHMAN_LOCAL=1
-AWS_REGION=ap-northeast-2
-BATCH_QA_CLUSTER=my-cluster
-BATCH_QA_FAMILY=my-batch
-BATCH_QA_CONTAINER=my-container
-BATCH_QA_LOG_GROUP=/my/log-group
-```
+클러스터나 로그 그룹 같은 배치 설정은 여기에 적지 않습니다. 앱은 Supabase의 `env` 표에서 읽습니다. 예전에 적어 둔 `BATCHMAN_LOCAL`, `AWS_REGION`, `AWS_PROFILE`, `BATCH_...` 줄은 앱이 보지 않으니 지워도 됩니다. `pnpm analyze:try`를 쓰는 개발자만 `AWS_REGION`과 `BATCH_...`를 남겨 둡니다.
 
 ### 실행
 
@@ -212,6 +190,28 @@ pnpm dev
 3. 파일 끝에 주석으로 적힌 안내를 따라 허용할 사람을 추가합니다. 추가하지 않으면 아무도 들어오지 못합니다.
 4. 처음에는 QA만 수집할 수 있습니다. 다른 환경은 같은 안내를 따라 엽니다.
 5. Supabase의 로그인 수단은 Google만 켭니다.
+6. 아래의 배치 설정을 넣습니다.
+
+</details>
+
+<details>
+<summary>배치 설정을 넣거나 고칠 때 (관리자용)</summary>
+
+1. 이미 쓰는 데이터베이스라면 SQL Editor에서 `supabase/migrations/20261231060000_env.sql`을 먼저 실행합니다. 다시 실행해도 됩니다.
+2. 같은 파일 끝에 주석으로 적힌 INSERT문을 새 쿼리에 붙여 넣고, 앞의 `-- `를 지운 뒤 따옴표 안에 값을 적어 실행합니다. 빈칸으로 둔 이름은 건너뜁니다.
+3. 고칠 때도 고칠 값만 적어 다시 실행합니다. 앱에는 30초 안에 반영됩니다.
+
+| 이름 | 넣을 값 |
+| --- | --- |
+| `AWS_REGION` | AWS 리전. 모든 환경이 함께 씁니다. |
+| `BATCH_<환경>_CLUSTER` | ECS 클러스터 이름 |
+| `BATCH_<환경>_FAMILY` | 배치의 태스크 정의(family) 이름 |
+| `BATCH_<환경>_CONTAINER` | 배치 컨테이너 이름 |
+| `BATCH_<환경>_LOG_GROUP` | CloudWatch 로그 그룹 이름 |
+| `BATCH_<환경>_ACCOUNT` | 12자리 AWS 계정 번호. 이 계정의 로그인으로만 읽습니다. |
+| `CODE_REPO` | 선택. CodeCommit 저장소의 ARN. 이름만 적으면 QA의 계정에서 찾습니다. |
+
+`<환경>` 자리에는 `QD`, `QA`, `LIVE` 중 하나가 들어갑니다. 표는 이 이름들만 받습니다. 허용된 사람은 모두 읽을 수 있으므로 비밀번호나 키는 넣지 않습니다.
 
 </details>
 
@@ -224,7 +224,7 @@ pnpm dev
 | `pnpm start` | 빌드한 앱을 켭니다. |
 | `pnpm lint` | 코드 규칙을 검사합니다. |
 | `pnpm test` | 테스트를 돌립니다. |
-| `pnpm analyze:try <태스크 ID>` | 지난 실행 하나로 AI 분석을 시험합니다. Supabase에는 저장하지 않습니다. 설정에서 고른 AI를 쓰고, 돌릴 때마다 그 구독의 한도를 씁니다. |
+| `pnpm analyze:try <태스크 ID>` | 지난 실행 하나로 AI 분석을 시험합니다. Supabase에는 저장하지 않습니다. 설정에서 고른 AI를 쓰고, 돌릴 때마다 그 구독의 한도를 씁니다. 로그인 없이 돌아 배치 설정은 `.env.local`에서 읽습니다. |
 | `pnpm db:sql` | 새 Supabase 프로젝트에 넣을 SQL 파일을 만듭니다. |
 
 `pnpm analyze:try`에는 이런 옵션을 붙일 수 있습니다.
