@@ -38,8 +38,6 @@ const isRecord = (line: string) => SPRING.test(line) || LEVEL.test(line) || /^##
 const isTrace = (line: string) => FRAME.test(line) || CAUSE.test(line) || /^\s*(?:[a-z]\w*\.)+[A-Z]\w*(?:Exception|Error)(?::|\s*$)/.test(line);
 /** 라벨 없이 이어지는 오류 문구. 끝을 알 수 없는 본문과 SQL은 여기서도 끝난다. */
 const DIAGNOSTIC = /^\s*(?:ERROR|FATAL|WARN(?:ING)?|DETAIL|HINT|Detail|Hint|Position)\b\s*:|^\s*HTTP(?:\/[\d.]+)?[ _]\d{3}\b/;
-/** 닫히는 곳을 모르는 XML과 JSON은 이렇게 시작하는 줄에서도 끝난다. */
-const isError = (line: string) => DIAGNOSTIC.test(line) || /^\s*Exception in thread\b/.test(line);
 
 const SQL_OPEN = /(?:^|:)\s*(?:select|insert|update|delete|with|values)\s*$|(?:Hibernate|Preparing):\s*$/i;
 /** 다음 줄로 이어질 수 있는 토큰으로 끝난 줄과, 이어지는 줄. */
@@ -78,7 +76,8 @@ function closer(start: string) {
     let name = root;
     return (line: string) => {
       name ??= line.match(/<(?!\?)([A-Za-z][\w:.-]*)/)?.[1];
-      const at = name ? line.indexOf(`</${name}`) : -1;
+      // `</orderId>`는 `order`의 것이 아니다.
+      const at = name ? line.search(new RegExp(`</${name.replaceAll(".", "\\.")}(?=[\\s>]|$)`)) : -1;
       return at < 0 ? -1 : (line.indexOf(">", at) + 1 || line.length);
     };
   }
@@ -105,7 +104,7 @@ function bodyStart(line: string): { at: number } | null {
  * 여러 줄에 걸친 값 하나. `end`는 이 줄에서 값이 끝난 자리를, 이어지면 -1을, 이 줄이 값이 아니면 null을 준다.
  * `until`은 값이 닫히는 줄. 그 앞의 줄은 로그 기록이나 오류처럼 생겼어도 값이다. 닫히는 곳을 모르면 -1이다.
  */
-type Block = { kind: string; end: (line: string) => number | null; until?: number; body?: { entry: Line; count: number; cut: boolean } };
+type Block = { kind: string; end: (line: string) => number | null; until?: number; body?: { entry: Line; count: number } };
 
 /** PostgreSQL이 찍는 행의 끝. 뒤에 Spring이 글을 이어 붙이기도 한다. */
 const ROW_CLOSE = /\)\.(?:\s*$|;)/;
@@ -171,7 +170,7 @@ function foldBlocks(lines: Line[], strict = false) {
   for (const [i, entry] of lines.entries()) {
     const head = entry.line.slice(0, MAX_LINE); // 정규식이 읽는 길이를 묶는다.
     const until: number = block?.until ?? -1;
-    if (block && i > until && (isRecord(head) || (isTrace(head) && !(strict && block.body && FRAME.test(head))) || (block.body?.cut && isError(head)))) block = null;
+    if (block && i > until && (isRecord(head) || (isTrace(head) && !(strict && block.body && FRAME.test(head))))) block = null;
     if (block) {
       const found = block.end(entry.line);
       const end = i > until ? found : i < until ? -1 : found === null || found < 0 ? entry.line.length : found;
@@ -211,9 +210,7 @@ function foldBlocks(lines: Line[], strict = false) {
         entry.line = entry.line.slice(0, from + start.at);
         entry.more = 0;
         entry.tail = "(본문 1줄 생략)";
-        // XML과 JSON만이다. `<a/>`는 정상 본문의 가운데 줄일 수 있어 오류 문구에서 끝내지 않는다.
-        const cut = (close !== null || body.trim() === "") && !/^<[^<>]*\/>/.test(body);
-        block = { kind: "본문", end, until: ahead.body(i, body), body: { entry, count: 1, cut } };
+        block = { kind: "본문", end, until: ahead.body(i, body), body: { entry, count: 1 } };
         continue;
       }
     }

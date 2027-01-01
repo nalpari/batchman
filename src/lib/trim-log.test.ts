@@ -338,14 +338,13 @@ test.each(FAKES)("본문 안에 태그처럼 생긴 글이 있어도 닫히는 �
   }
 });
 
-test.each(["ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", 'Exception in thread "main" x.y.Z: heap'])("닫히는 곳을 모르는 본문은 오류 문구로 시작하는 줄에서 끝난다: %s", (error) => {
-  for (const open of [["responseBody=<response><item>현관"], ["responseBody=", "<response>", "현관"], ['responseBody={"memo":"현관",'], ["responseBody=", "{", '"memo":"현관"']]) {
-    const { text } = trim([...log(open), "<message>ERROR: 배송", error, spring("INFO", "responseBody=<response>"), "</response>"]);
-    expect(text).toContain(error.slice(0, 20));
-    expect(text).not.toMatch(/현관|배송/);
+test("이름이 루트로 시작하는 자식의 닫는 태그에서 본문을 끝내지 않는다", () => {
+  const body = ["<orderId>1</orderId>", "<order-no>2</order-no> 현관", "고객 배송메모 문앞 현관"];
+  for (const open of [["requestBody=<order>"], ["requestBody=", "<order>"], ["requestBody=<order><orderId>1</orderId>"]]) {
+    for (const end of [[], ["Caused by: fake", "</orderId></order >"], ["</orderId></order"]]) {
+      const { text } = trim([...log(open), ...body, ...end, ...LOST, ...log(["requestBody=<order></order>"])]);
+      expect(text).not.toMatch(/현관|배송/);
+      keepsLost(text);
+    }
   }
-  // 정상 본문의 가운데에 있는 `<a/>`는 잘린 것이 아니다.
-  expect(trim([spring("INFO", "응답: <order"), ' id="1">', "<item no='1'/>", error, "현관", "</order>", AFTER]).text).not.toMatch(/현관/);
-  // 닫히는 곳을 알면 본문의 글이다.
-  for (const [open, close] of [["<response>", "</response>"], ["{", "}"]]) expect(trim([spring("INFO", `responseBody=${open}`), error, "현관", close, AFTER]).text).toMatch(/^1 .*\(본문 4줄 생략\)\n5 /);
 });
