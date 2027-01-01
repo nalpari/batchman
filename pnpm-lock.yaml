@@ -178,9 +178,6 @@ importers:
       '@napi-rs/keyring':
         specifier: ^2.1.3
         version: 2.1.3
-      '@smithy/core':
-        specifier: ^3.43.3
-        version: 3.43.3
       '@supabase/ssr':
         specifier: ^0.12.7
         version: 0.12.7(@supabase/supabase-js@2.120.1)
@@ -200,6 +197,9 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/react@19.3.4)(react@19.3.1)
     devDependencies:
+      '@smithy/core':
+        specifier: ^3.43.3
+        version: 3.43.3
       '@tailwindcss/turbopack':
         specifier: 4.3.3
         version: 4.3.3
