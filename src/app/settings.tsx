@@ -7,6 +7,7 @@ import type { AiState } from "@/lib/ai-programs";
 import type { aiSettings, saveAi } from "@/lib/analyze";
 import type { RepoResult } from "@/lib/repo";
 import { type Section, useSettingsStore } from "@/lib/settings-store";
+import { AI_MARKS } from "./ai-marks";
 import { ask, ENV_SQL } from "./aws-login";
 import { Busy } from "./busy";
 import { type Connected, RepoForm, type RepoProblem } from "./repo-form";
@@ -222,8 +223,8 @@ export function Settings({ ai, repo, team, code, envProblem, envs, version }: Pr
                 <div className={styles.companies} role="group" aria-label="AI 회사">
                   {AIS.map(({ id, name }) => (
                     <button key={id} type="button" aria-pressed={id === company} onClick={() => setCompany(id)}>
-                      {name}
-                      <small>{STATE[states[id] ?? "checking"]}</small>
+                      {AI_MARKS[id]}
+                      <span>{name}<small>{STATE[states[id] ?? "checking"]}</small></span>
                     </button>
                   ))}
                 </div>

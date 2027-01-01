@@ -24,7 +24,7 @@ body:has(.dialog[open]) { overflow: hidden; }
 
 .picker { display: grid; grid-template-columns: 146px minmax(0, 1fr); gap: 20px; min-height: 248px; }
 .companies { display: grid; align-content: start; gap: 4px; padding-right: 16px; border-right: 1px solid var(--line); }
-.companies button { line-height: 1.4; font-weight: 650; }
+.companies button { display: flex; align-items: center; gap: 10px; line-height: 1.4; font-weight: 650; }
 .companies small { display: block; color: var(--dim); font-size: 13px; font-weight: 500; }
 .companies [aria-pressed="true"], .companies [aria-pressed="true"]:hover, .options [role="group"] button[aria-pressed="true"] { background: #dcdfe1; }
 .options { display: flex; flex-direction: column; gap: 8px; }
@@ -89,6 +89,6 @@ body:has(.dialog[open]) { overflow: hidden; }
   .content { padding: 16px; }
   .picker { grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 326px; grid-template-rows: auto 1fr; }
   .companies { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 0; border: 0; }
-  .companies button { padding: 8px 0; font-size: 14px; text-align: center; }
+  .companies button { flex-direction: column; gap: 4px; padding: 8px 0; font-size: 14px; text-align: center; }
   .companies small { font-size: 12px; }
 }
