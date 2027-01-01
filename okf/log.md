@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2027-01-01
+
+* **Update**: `main`의 2026-12-29 변경을 합침. 수집을 환경마다 따로 진행하는 규칙은 [실행 기록 수집](development/collector.md)에 살리고, 전용 프로필(`BATCH_<환경>_PROFILE`) 로그인은 계정 번호로 프로필을 찾는 [지금 방식](development/aws-connection.md#환경마다-다른-계정)이 대신함.
+
 ## 2026-12-31
 
 * **Update**: 기억한 SSO 프로필이 통하지 않을 때 "다른 프로필로 로그인"으로 다시 고르는 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
@@ -14,6 +18,8 @@
 
 ## 2026-12-29
 
+* **Update**: 전용 프로필로 SSO 로그인하면 그 환경만 바뀌고 함께 쓰는 선택과 저장한 키는 그대로 두는 것, `AWS_PROFILE`과 같은 전용 프로필도 그 환경의 것으로 보는 것, 연결을 끊었으면 기본 자격 증명으로 넘어가지 않는 것을 [AWS 연결 상태와 로그인](development/aws-connection.md)에 반영.
+* **Update**: 한 환경이 끝나지 않아도 끝난 환경의 결과를 보이고 다시 수집하는 것과, 수집 요청이 통째로 실패한 이유도 환경마다 남겨 새로 연 화면에 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
 * **Update**: 보고 있는 환경에 빠진 것이 있어도 수집 요청이 통째로 실패한 이유를 보이는 것을 [실행 기록 수집](development/collector.md)에 반영.
 * **Update**: 틀린 계정 번호와 확인 실패를 막는 것, 화면이 신원을 잊는 때, 고치지 않기로 한 한계를 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환하는 동안 머리글을 막는 것을 [실행 기록 수집](development/collector.md)에, `pnpm analyze:try`의 계정 확인을 [AI 원인 분석](development/ai-analysis.md)에 반영.
 * **Update**: 전용 프로필을 공통 선택으로 남기지 않는 것, 전용 환경의 SSO 전용 로그인, 계정 번호 대조, 화면에서 신원을 잠깐 다시 쓰는 규칙을 [AWS 연결 상태와 로그인](development/aws-connection.md)에, 전환할 때의 표시와 나란히 읽기, 고치지 않기로 한 한계를 [실행 기록 수집](development/collector.md)에 반영. [로그인과 접근 확인](development/auth.md)도 맞춤.

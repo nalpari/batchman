@@ -333,6 +333,88 @@ test("화면을 열 때 이미 돌고 있던 수집을 이어서 본다", async 
   expect(bodies()).toEqual([{ action: "collected", job: "j0" }]);
 });
 
+const LIVE_LEFT = { ...PENDING, done: OK.envs, running: ["live"] };
+const LIVE_FAILED = { envs: [...OK.envs, { env: "live", result: { error: "timeout" } }] };
+
+test("보고 있는 환경이 끝났으면 다른 환경이 돌고 있어도 결과를 보이고 누를 수 있게 하고, 나머지는 끝나는 대로 알린다", async () => {
+  await show(props(5));
+  answers(PENDING, { ...PENDING, done: [], running: ["qa", "live"] }, LIVE_LEFT, LIVE_LEFT, LIVE_FAILED);
+  void button(props(5))!.props.onClick!();
+  await vi.advanceTimersByTimeAsync(2_001);
+  expect(button(props(5))!.props.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(button(props(0))!.props.disabled).toBe(false);
+  expect(text(draw(props(0)))).toContain("실행 3건 확인");
+  // 같은 결과를 또 받아도 화면을 다시 받지 않는다.
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(refresh).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(text(draw(props(0)))).toMatch(/실행 3건 확인.*라이브\s+수집 안 됨.*너무 오래 걸려/);
+  expect(refresh).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(sent).toHaveBeenCalledTimes(5);
+});
+
+test("보고 있는 환경이 아직 돌면 다른 환경이 끝나도 수집 중이다", async () => {
+  const live = props(5, { env: "live" });
+  await show(live);
+  answers(PENDING, LIVE_LEFT);
+  void button(live)!.props.onClick!();
+  await vi.advanceTimersByTimeAsync(2_001);
+  expect(button(live)!.props).toMatchObject({ disabled: true, children: "수집 중..." });
+  expect(refresh).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(button(live)!.props.disabled).toBe(false);
+});
+
+test("설정하지 않은 환경을 보고 있으면 한 환경이 끝나는 대로 다시 누를 수 있다", async () => {
+  const value = props(null, { env: "qd", missing: ["BATCH_QD_FAMILY"], ready: true });
+  await show(value);
+  answers(PENDING, { ...PENDING, done: [], running: ["qa", "live"] }, LIVE_LEFT);
+  void button(value)!.props.onClick!();
+  await vi.advanceTimersByTimeAsync(2_001);
+  expect(button(value)!.props.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(button(value)!.props.disabled).toBe(false);
+});
+
+test("다른 환경이 도는 동안에도 다시 누르거나 때가 되면 수집하고, 진행은 새 수집으로만 묻는다", async () => {
+  await show(props(5));
+  let made = 0;
+  sent.mockImplementation(async (_, { body }) => {
+    const { action, job } = JSON.parse(body);
+    return Response.json(action === "collect" ? { pending: true, job: `j${++made}` } : { ...LIVE_LEFT, job });
+  });
+  const press = async () => {
+    void button(props(5))!.props.onClick!();
+    await vi.advanceTimersByTimeAsync(2_001);
+    await show(props(5));
+  };
+  await press();
+  await press();
+  sent.mockClear();
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(bodies()).toEqual([{ action: "collected", job: "j2" }, { action: "collected", job: "j2" }]);
+  sent.mockClear();
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(bodies().filter(({ action }) => action === "collect")).toEqual([AUTO]);
+  expect(bodies().at(-1)).toEqual({ action: "collected", job: "j3" });
+});
+
+test("자동 수집이 건너뛴 환경은 다른 환경이 돌고 있어도 서버가 알려 준 뒤에 다시 묻는다", async () => {
+  const left = { ...PENDING, done: of({ skipped: "running", retryIn: 60 }).envs, running: ["live"] };
+  await show(props(5));
+  sent.mockImplementation(async () => Response.json(left));
+  await vi.advanceTimersByTimeAsync(5 * MINUTE + 1);
+  await show(props(5));
+  expect(text(draw(props(5)))).not.toMatch(/다른 사람/);
+  const autos = () => bodies().filter(({ action }) => action === "collect").length;
+  await vi.advanceTimersByTimeAsync(58_000);
+  expect(autos()).toBe(1);
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(autos()).toBe(2);
+});
+
 test("설정이 없으면 버튼 대신 채울 것을 보인다", () => {
   const vars = props(null, { missing: ["AWS_REGION"] });
   expect(button(vars)).toBeUndefined();

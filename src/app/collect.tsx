@@ -107,6 +107,8 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
   const running = useRef(false);
   /** 기다리는 수집. 컴포넌트가 사라졌다 다시 생기면 이어서 묻는다. */
   const job = useRef(collecting);
+  /** 지금 진행을 묻는 차례. 새로 수집하면 나머지 환경도 그쪽이 묻는다. */
+  const turn = useRef<object>(undefined);
   const mounted = useRef<AbortController>(undefined);
   const recheck = useRef({ tries: 0, at: 0 });
 
@@ -117,20 +119,30 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
     const signal = mounted.current?.signal;
     if (running.current || !signal) return;
     running.current = true;
+    const mine = (turn.current = {});
+    const stopped = () => signal.aborted || turn.current !== mine;
+    const seen = new Set<Env["key"]>();
     setBusy(true);
     let answer = await ask<CollectResult>(body);
-    while (!signal.aborted && "pending" in answer) {
+    while (!stopped() && "pending" in answer) {
       job.current = answer.job;
+      const { done = [], running: left = [] } = answer;
+      // 보고 있는 환경이 끝났으면 다른 환경을 기다리지 않고 보이고, 나머지는 끝나는 대로 더한다.
+      if (done.length > seen.size && !left.includes(env)) settle({ envs: done }, auto, seen);
       await pause(2_000, signal);
-      if (!signal.aborted) answer = await ask<CollectResult>({ action: "collected", job: answer.job });
+      if (!stopped()) answer = await ask<CollectResult>({ action: "collected", job: answer.job });
     }
-    if (signal.aborted || "pending" in answer) return;
-    const settled = answer;
-
-    running.current = false;
+    if (stopped() || "pending" in answer) return;
     job.current = null;
+    settle(answer, auto, seen);
+  }
+  /** 끝난 것을 보이고 다시 수집할 수 있게 한다. `seen`은 이 수집에서 이미 보인 환경이다. */
+  function settle(settled: Result, auto: boolean, seen: Set<Env["key"]>) {
+    running.current = false;
+    const added = "envs" in settled ? settled.envs.filter(({ env }) => !seen.has(env)) : [];
+    for (const { env } of added) seen.add(env);
     // 다른 PC가 하는 중이거나 이 PC의 시계가 빨라 일찍 물었다.
-    const waits = "envs" in settled ? settled.envs.flatMap(({ result }) => ("skipped" in result ? result.retryIn : [])) : [];
+    const waits = added.flatMap(({ result }) => ("skipped" in result ? result.retryIn : []));
     if (auto && waits.length) schedule.due = Date.now() + Math.min(...waits) * 1000 + spread();
     const error = "error" in settled ? settled.error : null;
     // 새 숫자가 올 때까지 "수집 중..."으로 두고 함께 바꾼다.
