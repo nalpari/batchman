@@ -29,9 +29,8 @@ const ERROR = {
   setup: "수집 설정이 필요합니다.",
   unread: "배치 설정을 읽지 못해 수집하지 않았습니다. 잠시 뒤 다시 하세요.",
   closed: "이 환경은 앱에서 수집하도록 열려 있지 않습니다.",
-  key: "로그인한 Key가 이 환경의 AWS 계정이 아니어서 수집하지 않았습니다. SSO로 로그인하세요.",
   account: "이 환경에 정한 AWS 계정이 아니어서 수집하지 않았습니다.",
-  aws: "AWS 로그인이 풀려 수집하지 못했습니다.",
+  aws: "AWS 로그인이 없거나 풀려 수집하지 못했습니다.",
   unreachable: "AWS에 연결하지 못해 수집하지 못했습니다.",
   denied: "이 AWS 로그인에는 수집할 권한이 없습니다.",
   config: "수집 설정이 AWS와 맞지 않습니다.",
@@ -84,8 +83,8 @@ type Props = {
   /** 보고 있는 환경. 수집은 설정한 환경을 모두 한다. */
   env: Env["key"];
   state: AwsStatus["state"];
-  /** 화면에 보이는 AWS 로그인. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
-  login: Pick<AwsStatus, "method" | "name" | "id">;
+  /** 화면에 보이는 AWS 로그인의 `id`. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
+  login: AwsStatus["id"];
   /** 수집하기 전에 할 일. `missingSetup()`의 값이다. */
   missing: string[] | "env-sql" | "sql" | "closed" | "unknown" | null;
   /** 지금 수집할 수 있는 환경이 하나라도 있는지. */

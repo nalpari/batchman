@@ -173,13 +173,13 @@ test("저장한 키 지우기는 한 번 확인한 뒤에만 보낸다", async (
 
   press(KEY, "저장한 키 지우기");
   await press(KEY, "키 지우기");
-  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "disconnect", method: "key", name: "****ABCD", id: "k" });
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "disconnect", env: "qa", method: "key", name: "****ABCD", id: "k" });
 });
 
 test("그사이 바뀌어 끊지 않았으면 화면을 새로 받고, 지금 연결로 다시 확인받는다", async () => {
   sent.mockResolvedValueOnce(Response.json({ error: "changed" }));
   await press(SSO, "연결 끊기");
-  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "disconnect", method: "sso", name: "sample-sso", id: "s" });
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "disconnect", env: "qa", method: "sso", name: "sample-sso", id: "s" });
   expect(refresh).toHaveBeenCalledOnce();
 
   const updated = text(draw({ ...KEY, state: "connected" }));
@@ -190,12 +190,13 @@ test("그사이 바뀌어 끊지 않았으면 화면을 새로 받고, 지금 �
 test.each([
   ["연결됨", { ...SSO, keyLeft: true }],
   ["끊은 뒤", { ...NONE, id: "n", keyLeft: true }],
+  ["다른 Key로 연결됨", { ...KEY, state: "connected", keyLeft: true }],
 ] as [string, Props][])("남았을 수 있는 키를 알리고, 한 번 확인한 뒤 지운다: %s", async (_, props) => {
   expect(text(draw({ ...props, keyLeft: undefined }))).not.toContain("남은 키 지우기");
   expect(text(draw(props))).toContain("전에 저장한 키가 이 PC에 남아 있을 수 있습니다.");
   sent.mockResolvedValueOnce(Response.json({ tag: "t", last4: "OLD1" }));
   await press(props, "남은 키 지우기");
-  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "left" });
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "left", env: "qa" });
   expect(text(draw(props))).toContain("전에 저장한 키를 지울까요? (****OLD1)");
   press(props, "취소");
   expect(sent).toHaveBeenCalledOnce();
@@ -203,7 +204,7 @@ test.each([
   await press(props, "남은 키 지우기");
   await press(props, "키 지우기");
   const { method, name, id } = props;
-  expect(JSON.parse(sent.mock.calls[2][1].body)).toEqual({ action: "forget", method, name, id, tag: "t2" });
+  expect(JSON.parse(sent.mock.calls[2][1].body)).toEqual({ action: "forget", env: "qa", method, name, id, tag: "t2" });
 });
 
 /** 실제 fetch로 이 PC의 서버에 묻는다. 제한 시간은 짧게 줄인다. */
@@ -257,11 +258,14 @@ test("SSO를 기다릴 때는 답이 오는 한 계속 묻고, 답이 끊기면 
   );
 }, 15_000);
 
-test("Key의 계정이 이 환경과 다르면 다른 계정이라 SSO로 로그인하라고 알린다", () => {
-  const shown = text(draw({ ...KEY, env: "live", state: "mismatch" }));
-  expect(shown).toContain("다른 AWS 계정");
-  expect(shown).toContain("저장한 Key는 이 환경의 AWS 계정이 아니어서 쓰지 않습니다. SSO로 로그인하세요.");
-  expect(shown).toContain("SSO 로그인");
+test("로그인과 연결 끊기가 이 환경의 AWS 계정에만 적용된다고 알린다", () => {
+  const connected = text(draw({ ...KEY, state: "connected" }));
+  expect(connected).toContain("이 환경의 AWS 계정만 끊고, 다른 계정의 로그인은 그대로 둡니다.");
+  expect(text(draw(SSO))).toContain("이 환경의 AWS 계정만 끊고, 다른 계정의 로그인은 그대로 둡니다.");
+  press(NONE, "Key 로그인");
+  const form = text(draw(NONE));
+  expect(form).toContain("이 환경의 AWS 계정에 쓸 키를 넣으세요.");
+  expect(form).toContain("계정마다 따로 저장해, 다른 계정의 로그인은 그대로입니다.");
 });
 
 test("Key 로그인에는 보고 있는 환경을 싣는다", async () => {
@@ -281,9 +285,8 @@ test.each([
   ["unread", "failed", "배치 설정을 읽지 못해"],
   ["sql", "failed", "supabase/migrations/20261231060000_env.sql"],
   ["account", "disconnected", "BATCH_QA_ACCOUNT"],
-] as const)("배치 설정 때문에 묻지 못했으면(%s) 이유를 알리고 로그인 버튼을 두지 않는다. 연결과 키는 끊을 수 있다", (setup, state, expected) => {
+] as const)("배치 설정 때문에 묻지 못했으면(%s) 이유를 알리고 버튼을 두지 않는다", (setup, state, expected) => {
   const shown = text(draw({ ...NONE, state, setup }));
   expect(shown).toContain(expected);
   expect(shown).not.toMatch(/SSO 로그인|Key 로그인/);
-  expect(text(draw({ ...KEY, state, setup }))).toContain("저장한 키 지우기");
 });

@@ -235,13 +235,13 @@ export type RedoResult =
   | { ok: true }
   | { skipped: "running" | "missing" }
   | { skipped: "limit"; retryIn: number }
-  | { error: "busy" | "blocked" | "setup" | "unread" | "key" | "aws" | "account" | "unreachable" | "ai" | "sql" | "closed" | "cancelled" | "failed" };
+  | { error: "busy" | "blocked" | "setup" | "unread" | "aws" | "account" | "unreachable" | "ai" | "sql" | "closed" | "cancelled" | "failed" };
 
 /**
  * 사람이 고른 실행 하나를 다시 분석한다. 맡을 때까지만 기다린다.
  * `prepare`는 AWS 연결을 확인하고 저장할 곳을 준비한다. 그사이 AWS 로그인이 바뀌면 시작하지 않는다.
  */
-export async function redoAnalyze(env: Env, vars: Vars, source: Source, id: string, prepare: () => Promise<{ db: SupabaseClient } | { error: "key" | "aws" | "account" | "unreachable" | "failed" }>): Promise<RedoResult> {
+export async function redoAnalyze(env: Env, vars: Vars, source: Source, id: string, prepare: () => Promise<{ db: SupabaseClient } | { error: "aws" | "account" | "unreachable" | "failed" }>): Promise<RedoResult> {
   const { choice } = readAi();
   const now = work();
   if (!choice || isRejected(choice)) return { error: "blocked" };

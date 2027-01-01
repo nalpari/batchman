@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { askRecently, checkAws, currentLogin, forgetAws, getAwsStatus, isSeen } from "./aws";
 import { varsOf } from "./env-vars";
 import { ENVS } from "./envs";
-import { saveKey, writeChoice } from "./aws-choice";
+import { type AccountLogin, keyEntryOf, readChoice, saveKey, writeChoice } from "./aws-choice";
 
 const { guard, team } = vi.hoisted(() => ({
   guard: { local: true, user: { email: "user@example.com", name: "홍길동" } as object | null },
@@ -19,12 +19,16 @@ vi.mock("./auth", () => ({ getAllowedUser: async () => guard.user }));
 // 설정은 환경 변수로 흉내 낸다. 읽는 것은 `team-env.test.ts`가 본다.
 vi.mock("./team-env", () => ({ teamEnv: async () => team.error ?? { vars: varsOf(process.env), left: new AbortController().signal } }));
 vi.mock("@napi-rs/keyring", () => {
-  let saved: string | null = null;
+  const saved = new Map<string, string>();
   return {
     Entry: class {
-      getPassword = () => saved;
-      setPassword = (value: string) => void (saved = value);
-      deletePassword = () => void (saved = null);
+      constructor(
+        _: string,
+        private name: string,
+      ) {}
+      getPassword = () => saved.get(this.name) ?? null;
+      setPassword = (value: string) => void saved.set(this.name, value);
+      deletePassword = () => saved.delete(this.name);
     },
   };
 });
@@ -45,6 +49,10 @@ const section = (name: string, account = IDENTITY.Account) =>
   `[profile ${name}]\nsso_start_url = https://sso.example.com/start\nsso_region = us-east-1\nsso_account_id = ${account}\nsso_role_name = Sample\n`;
 const configure = (...sections: string[]) => writeFileSync(join(home, ".aws", "config"), sections.join(""));
 const CHOICE = "11111111-1111-4111-8111-111111111111";
+/** 한 계정에서만 고른 것으로 적는다. */
+const pick = (login: AccountLogin, account = IDENTITY.Account) => writeChoice({ id: CHOICE, accounts: { [account]: login } });
+/** 저장한 키와 짝짓는 값. 화면이 보내는 `CHOICE`와 다르다. */
+const PAIR = CHOICE.replaceAll("1", "3");
 type Ask = NonNullable<Parameters<typeof getAwsStatus>[0]>;
 const answer = (identity: object) => vi.fn<Ask>((_, __, done) => done(null, { $metadata: {}, ...identity }));
 const refuse = (error: Error) => vi.fn<Ask>((_, __, done) => done(error));
@@ -145,8 +153,8 @@ test("환경마다 자기 계정의 프로필을 찾아 쓰고, AWS_PROFILE은 �
   expect(currentLogin(IDENTITY.Account)).toMatchObject({ method: null, name: "sample-profile", source: { sso: "sample-profile" } });
   expect(currentLogin(OTHER)).toMatchObject({ name: "sample-live", source: { sso: "sample-live" } });
   // 라이브 프로필을 골랐던 PC도 다른 계정에는 그것을 쓰지 않는다.
-  writeChoice({ id: CHOICE, method: "sso", profiles: ["sample-live"] });
-  expect(currentLogin(IDENTITY.Account)).toMatchObject({ method: "sso", name: "sample-profile", source: { sso: "sample-profile" } });
+  pick({ method: "sso", profiles: ["sample-live"] }, OTHER);
+  expect(currentLogin(IDENTITY.Account)).toMatchObject({ method: null, name: "sample-profile", source: { sso: "sample-profile" } });
   expect(await getAwsStatus(answer({ ...IDENTITY, Account: OTHER }), LIVE)).toEqual({ state: "connected", method: "sso", name: "sample-live", id: CHOICE });
 });
 
@@ -155,12 +163,12 @@ test("맞는 프로필이 여러 개면 고른 것만 쓰고, 고르지 않았�
   const ask = answer(IDENTITY);
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "disconnected", method: null, name: null, profiles: "many" });
   expect(ask).not.toHaveBeenCalled();
-  writeChoice({ id: CHOICE, method: "sso", profiles: ["sample-live", "sample-b"] });
+  pick({ method: "sso", profiles: ["sample-b"] });
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "connected", method: "sso", name: "sample-b", id: CHOICE, profiles: "many" });
   // AWS가 받아들이지 않아도 다른 것이 있다고 알린다. 하나뿐이거나 Key로 로그인했으면 알리지 않는다.
   expect(await getAwsStatus(refuse(fail("CredentialsProviderError")), QA)).toEqual({ state: "disconnected", method: "sso", name: "sample-b", id: CHOICE, profiles: "many" });
   expect(currentLogin(OTHER).profiles).toBeUndefined();
-  expect(currentLogin(IDENTITY.Account, { id: CHOICE, method: "key", last4: "ABCD" }).profiles).toBeUndefined();
+  expect(currentLogin(IDENTITY.Account, { id: CHOICE, accounts: { [IDENTITY.Account]: { id: PAIR, method: "key", last4: "ABCD" } } }).profiles).toBeUndefined();
   // 예전 모양의 파일에 적힌 것도 고른 것으로 본다.
   writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify({ id: CHOICE, method: "sso", profile: "sample-a" }));
   expect(currentLogin(IDENTITY.Account).source).toEqual({ sso: "sample-a" });
@@ -170,7 +178,7 @@ test("맞는 프로필이 없으면 다른 프로필로 넘어가지 않는다",
   configure(section("sample-live", OTHER), "[default]\naws_access_key_id = AKIAEXAMPLE\naws_secret_access_key = example\n");
   const ask = answer(IDENTITY);
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "disconnected", method: null, name: null, profiles: "none" });
-  writeChoice({ id: CHOICE, method: "sso", profiles: ["sample-live"] });
+  pick({ method: "sso", profiles: ["sample-live"] });
   expect(await getAwsStatus(ask, QA)).toMatchObject({ state: "disconnected", name: null, profiles: "none" });
   expect(ask).not.toHaveBeenCalled();
 });
@@ -179,36 +187,40 @@ test.each([
   ["읽지 못함", { error: "unread" }, "failed", "unread"],
   ["표가 없음", { error: "sql" }, "failed", "sql"],
   ["계정 번호가 없음", undefined, "disconnected", "account"],
-])("설정을 %s: AWS에 묻지 않고 이유를 알린다. Key로 로그인했어도 같다", async (_, error, state, setup) => {
+])("설정을 %s: AWS에 묻지 않고 이유를 알린다. 어느 계정인지 모르므로 로그인도 보이지 않는다", async (_, error, state, setup) => {
   team.error = error;
   vi.stubEnv("BATCH_QA_ACCOUNT", "1234");
   const ask = answer(IDENTITY);
   expect(await getAwsStatus(ask, QA)).toEqual({ state, method: null, name: null, setup });
-  writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
-  expect(await getAwsStatus(ask, QA)).toEqual({ state, method: "key", name: "****ABCD", id: CHOICE, setup });
+  pick({ id: PAIR, method: "key", last4: "ABCD" });
+  expect(await getAwsStatus(ask, QA)).toEqual({ state, method: null, name: null, id: CHOICE, setup });
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("Key로 로그인했으면 SSO 프로필이 있어도 그 키로만 보고, 계정이 같은 환경에서만 연결된다", async () => {
+test("Key로 로그인했으면 SSO 프로필이 있어도 그 키로만 보고, 계정이 다른 환경은 자기 로그인을 쓴다", async () => {
   vi.stubEnv("BATCH_QD_ACCOUNT", IDENTITY.Account);
   vi.stubEnv("BATCH_LIVE_ACCOUNT", OTHER);
-  writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
-  const ask = answer(IDENTITY);
+  pick({ id: PAIR, method: "key", last4: "ABCD" });
+  const ask = vi.fn<Ask>((source, _, done) => done(null, { ...IDENTITY, Account: typeof source === "function" ? IDENTITY.Account : OTHER }));
   const KEY = { method: "key", name: "****ABCD", id: CHOICE };
-  expect(await Promise.all(ENVS.map((env) => getAwsStatus(ask, env)))).toEqual([{ state: "connected", ...KEY }, { state: "connected", ...KEY }, { state: "mismatch", ...KEY }]);
-  expect(ask.mock.calls.every(([source]) => typeof source === "function")).toBe(true);
+  const status = await Promise.all(ENVS.map((env) => getAwsStatus(ask, env)));
+  expect(status).toEqual([{ state: "connected", ...KEY }, { state: "connected", ...KEY }, { state: "connected", method: null, name: "sample-live", id: CHOICE }]);
+  // 짝짓는 값과 계정 번호는 내보내지 않는다.
+  expect(JSON.stringify([status, logged])).not.toMatch(/3{8}|2{12}|123456789012/);
   // SSO 프로필이 하나도 없어도 된다.
   rmSync(join(home, ".aws", "config"));
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "connected", ...KEY });
 });
 
-test("고른 방식과 id로 화면에서 본 로그인인지 안다", () => {
-  writeChoice({ id: CHOICE, method: "sso", profiles: [] });
-  // 이름은 환경마다 다르고, 쓸 때마다 계정으로 다시 찾는다.
-  for (const name of ["sample-live", "sample-profile"]) expect(isSeen({ method: "sso", name, id: CHOICE })).toBe(true);
-  expect([isSeen({ method: "sso", id: "x" }), isSeen({ method: null, id: CHOICE }), isSeen({})]).toEqual([false, false, false]);
-  writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
-  expect([isSeen({ method: "key", name: "****ABCD", id: CHOICE }), isSeen({ method: "key", name: "****OLD1", id: CHOICE })]).toEqual([true, false]);
+test("고른 방식과 id로 화면에서 본 그 계정의 로그인인지 안다", () => {
+  const seen = (one: object, account = IDENTITY.Account) => isSeen(one, readChoice(), account);
+  pick({ method: "sso", profiles: [] });
+  // 이름은 쓸 때마다 계정으로 다시 찾는다.
+  for (const name of ["sample-other", "sample-profile"]) expect(seen({ method: "sso", name, id: CHOICE })).toBe(true);
+  expect([seen({ method: "sso", id: "x" }), seen({ method: null, id: CHOICE }), seen({}), seen({ method: "sso", id: CHOICE }, OTHER)]).toEqual([false, false, false, false]);
+  expect(seen({ method: null, id: CHOICE }, OTHER)).toBe(true);
+  pick({ id: PAIR, method: "key", last4: "ABCD" });
+  expect([seen({ method: "key", name: "****ABCD", id: CHOICE }), seen({ method: "key", name: "****OLD1", id: CHOICE }), seen({ method: "key", name: "****ABCD", id: PAIR })]).toEqual([true, false, false]);
 });
 
 test("계정이 다르면 연결됨이라고 하지 않고, 계정 번호는 내보내지 않는다", async () => {
@@ -221,7 +233,7 @@ test("계정이 다르면 연결됨이라고 하지 않고, 계정 번호는 내
 });
 
 test.each(["끊음", "깨진 파일"])("연결을 끊었으면 맞는 프로필이 있어도 다시 쓰지 않는다: %s", async (how) => {
-  writeChoice({ id: CHOICE, method: "none" });
+  pick({ method: "none" });
   if (how === "깨진 파일") writeFileSync(join(home, ".batchman", "aws-login.json"), "{");
   const ask = answer(IDENTITY);
   const seen = how === "깨진 파일" ? { id: "", keyLeft: true } : { id: CHOICE };
@@ -244,7 +256,7 @@ test.each([
   { id: "AKIAEXAMPLEEXAMPABCD", method: "sso", profile: "chosen" },
   null,
 ])("모양이 틀린 선택 파일은 끊긴 것으로 보고 내용을 돌려주지 않는다: %j", async (choice) => {
-  writeChoice({ id: CHOICE, method: "none" });
+  pick({ method: "none" });
   writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify(choice));
   const ask = answer(IDENTITY);
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "disconnected", method: null, name: null, id: "", keyLeft: true });
@@ -263,6 +275,7 @@ describe("SDK로 확인", () => {
   const OK = `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
     <Arn>${IDENTITY.Arn}</Arn><UserId>${IDENTITY.UserId}</UserId><Account>${IDENTITY.Account}</Account>
     </GetCallerIdentityResult></GetCallerIdentityResponse>`;
+  const ENTRY = keyEntryOf(IDENTITY.Account);
   const KEYS = { AccessKeyId: "AKIAEXAMPLE", SecretAccessKey: "example", Token: "example" };
   const dir = mkdtempSync(join(tmpdir(), "batchman-aws-"));
   let server: Server;
@@ -334,24 +347,24 @@ describe("SDK로 확인", () => {
   });
 
   test("저장한 키로 물어보고 끝 4자리만 돌려준다", async () => {
-    writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
+    pick({ id: PAIR, method: "key", last4: "ABCD" });
     expect(await getAwsStatus(undefined, QA)).toEqual({ state: "disconnected", method: "key", name: "****ABCD", id: CHOICE });
     expect(asked).toEqual([]);
 
-    await saveKey(CHOICE, { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
+    await saveKey(ENTRY, PAIR, { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
     expect(await getAwsStatus(undefined, QA)).toEqual({ state: "connected", method: "key", name: "****ABCD", id: CHOICE });
     expect(asked).toEqual(["/sts/"]);
   });
 
   test("저장된 키가 화면에 보이는 키와 다르면 쓰지 않는다", async () => {
-    writeChoice({ id: CHOICE, method: "key", last4: "OLD1" });
-    await saveKey(CHOICE, { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
+    pick({ id: PAIR, method: "key", last4: "OLD1" });
+    await saveKey(ENTRY, PAIR, { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
     expect(await getAwsStatus(undefined, QA)).toEqual({ state: "disconnected", method: "key", name: "****OLD1", id: CHOICE });
     expect(asked).toEqual([]);
 
     // 끝 4자리가 같아도 다른 때에 저장한 키다.
-    writeChoice({ id: CHOICE, method: "key", last4: "ABCD" });
-    await saveKey(CHOICE.replaceAll("1", "2"), { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
+    pick({ id: PAIR, method: "key", last4: "ABCD" });
+    await saveKey(ENTRY, CHOICE.replaceAll("1", "2"), { accessKeyId: "AKIAEXAMPLEEXAMPABCD", secretAccessKey: "example" });
     expect((await getAwsStatus(undefined, QA))?.state).toBe("disconnected");
     expect(asked).toEqual([]);
   });

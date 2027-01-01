@@ -16,6 +16,8 @@ const ANSWER = { title: "외부 API가 503을 돌려줬습니다", points: [{ te
 let server: Server;
 let home: string;
 let calls: { name: string; body: Record<string, unknown> }[];
+/** 로그와 코드를 읽을 때 쓴 키. */
+let keys: (string | undefined)[];
 let answer: object;
 let logStatus: number;
 let login: boolean;
@@ -28,6 +30,7 @@ beforeAll(async () => {
     let text = "";
     for await (const chunk of request) text += chunk;
     const name = String(request.headers["x-amz-target"] ?? request.url).split(".").at(-1)!;
+    if (!text.includes("GetCallerIdentity") && !request.url!.includes("/federation/")) keys.push(String(request.headers.authorization).match(/Credential=(\w+)/)?.[1]);
     if (text.includes("GetCallerIdentity")) {
       if (stsReply) return void response.writeHead(stsReply[0]).end(stsReply[1]);
       return void response.end(`<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::111111111111:user/x</Arn><UserId>X</UserId><Account>111111111111</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`);
@@ -66,9 +69,18 @@ export async function runProgram(file, args, input) {
 }`,
   );
   writeFileSync(
+    join(home, "keyring.mjs"),
+    `import { readFileSync } from "node:fs";
+export class Entry {
+  constructor(service, name) { this.name = name; }
+  getPassword() { return JSON.parse(readFileSync(new URL("vault.json", import.meta.url), "utf8"))[this.name] ?? null; }
+}`,
+  );
+  writeFileSync(
     join(home, "preload.mjs"),
     `import { registerHooks } from "node:module";
-registerHooks({ resolve: (name, context, next) => (/(?:^|\\/)ai-run(?:\\.ts)?$/.test(name) ? { url: new URL("ai-run.mjs", import.meta.url).href, shortCircuit: true } : next(name, context)) });`,
+const fakes = { "@napi-rs/keyring": "keyring.mjs" };
+registerHooks({ resolve: (name, context, next) => (name in fakes ? { url: new URL(fakes[name], import.meta.url).href, shortCircuit: true } : /(?:^|\\/)ai-run(?:\\.ts)?$/.test(name) ? { url: new URL("ai-run.mjs", import.meta.url).href, shortCircuit: true } : next(name, context)) });`,
   );
 });
 afterAll(() => {
@@ -77,7 +89,8 @@ afterAll(() => {
   rmSync(home, { recursive: true });
 });
 beforeEach(() => {
-  [calls, answer, logStatus, stsReply, login] = [[], ANSWER, 200, null, true];
+  [calls, keys, answer, logStatus, stsReply, login] = [[], [], ANSWER, 200, null, true];
+  writeFileSync(join(home, "vault.json"), "{}");
   rmSync(join(home, ".batchman"), { recursive: true, force: true });
   rmSync(join(home, "asked"), { force: true });
   mkdirSync(join(home, ".batchman"));
@@ -248,6 +261,7 @@ test("맞는 프로필이 없으면 다른 프로필로 읽지 않고 멈춘다"
   const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "333333333333" });
   expect(code).toBe(1);
   expect(out).toContain("맞는 SSO 프로필");
+  expect(out).toContain("Key로 로그인");
   expect(names()).toEqual([]);
 }, 20_000);
 
@@ -264,6 +278,26 @@ test("맞는 프로필이 여러 개면 고른 것으로 읽고, 고른 적이 �
   expect(picked.code).toBe(0);
   expect(names()).toContain("GetLogEvents");
 }, 20_000);
+
+test("그 계정의 로그인을 쓴다: Key로 로그인했으면 로그도 코드도 그 키로 읽고, 끊었으면 SSO 프로필이 있어도 멈춘다", async () => {
+  const ID = "11111111-1111-4111-8111-111111111111";
+  const QA = { id: ID, method: "key", last4: "QAQA" };
+  const pick = (accounts: object) => writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify({ id: ID, accounts }));
+  const env = { ...READY(), CODE_REPO: "arn:aws:codecommit:us-east-1:111111111111:sample-app" };
+  const saved = (accessKeyId: string) => JSON.stringify({ id: ID, accessKeyId, secretAccessKey: "x" });
+  writeFileSync(join(home, "vault.json"), JSON.stringify({ "aws-key-111111111111": saved("AKIAEXAMPLEEXAMPQAQA"), "aws-key-222222222222": saved("AKIAEXAMPLEEXAMPLIVE") }));
+  pick({ 111111111111: QA, 222222222222: { ...QA, last4: "LIVE" } });
+  const { out } = await run([TASK], env);
+  expect(new Set(keys)).toEqual(new Set(["AKIAEXAMPLEEXAMPQAQA"]));
+  expect(names()).toContain("GetFolder");
+  expect(out).not.toMatch(/\d{12}(?!\d|[a-f])|AKIA/);
+
+  calls = [];
+  pick({ 111111111111: { method: "none" }, 222222222222: { ...QA, last4: "LIVE" } });
+  const off = await run([TASK], env);
+  expect([off.code, names()]).toEqual([1, []]);
+  expect(off.out).toContain("이 환경의 AWS 연결을 끊어 두었습니다");
+}, 30_000);
 
 test("CODE_REPO만 있어도 코드를 보고, 앱에서 코드 보기를 껐으면 보지 않는다", async () => {
   const env = { ...READY(), CODE_REPO: "arn:aws:codecommit:us-east-1:111111111111:sample-app" };

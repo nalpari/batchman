@@ -1,6 +1,6 @@
 import type { GetCallerIdentityCommandOutput } from "@aws-sdk/client-sts";
 import { getAllowedUser } from "./auth";
-import { type AwsKey, configFilepath, profilesOf, readChoice, savedKey } from "./aws-choice";
+import { type AwsChoice, type AwsKey, configFilepath, keyEntryOf, loginOf, profilesOf, readChoice, savedKey } from "./aws-choice";
 import { accountOf, type Env } from "./envs";
 import { isLocalRequest } from "./local";
 import { teamEnv } from "./team-env";
@@ -13,7 +13,7 @@ export type AwsStatus = {
   method: "sso" | "key" | null;
   /** 프로필 이름이나 가린 Access Key ID. 쓸 로그인이 없으면 null. */
   name: string | null;
-  /** 고를 때마다 바뀌는 값. 연결을 끊거나 키를 지울 때 사용자가 본 것이 맞는지 확인한다. 고르지 않았으면 없다. */
+  /** 어느 계정에서든 로그인이나 끊기를 할 때마다 바뀌는 값. 수집하거나 끊거나 키를 지울 때 화면에서 본 뒤로 바뀌었는지 확인한다. 고른 적이 없으면 없다. */
   id?: string;
   /** 저장한 키가 남아 있을 수 있어 지우라고 안내한다. */
   keyLeft?: true;
@@ -33,19 +33,22 @@ const TIMEOUT = 8_000;
 type Login = Omit<AwsStatus, "state" | "setup"> & { source?: Source };
 
 /**
- * 어느 로그인을 쓸지는 여기서만 정한다. Key로 로그인했으면 그 키만, 아니면 `account`와 같은 계정의 SSO 프로필만 쓴다.
- * 쓸 것이 없으면 `source`가 없다. 다른 계정의 프로필이나 기본 자격 증명으로 넘어가지 않는다. 키의 계정은 `checkAws()`가 확인한다.
+ * 어느 로그인을 쓸지는 여기서만 정한다. `account`에서 Key로 로그인했으면 그 키만, 아니면 그 계정의 SSO 프로필만 쓴다.
+ * 쓸 것이 없으면 `source`가 없다. 다른 계정의 로그인이나 기본 자격 증명으로 넘어가지 않는다. 계정은 읽기 전에 `checkAws()`가 다시 확인한다.
  */
 export function currentLogin(account: string | undefined, choice = readChoice()): Login {
-  if (choice?.method === "none") return { method: null, name: null, id: choice.id, keyLeft: choice.keyLeft };
-  if (choice?.method === "key") {
-    const { id, last4 } = choice;
-    return { method: "key", name: `****${last4}`, id, source: () => savedKey(id, last4) };
+  const none = { method: null, name: null, id: choice?.id };
+  if (!account) return none;
+  const picked = loginOf(choice, account);
+  const keyLeft = picked?.keyLeft ?? choice?.oldKey;
+  if (picked?.method === "none") return { ...none, keyLeft };
+  if (picked?.method === "key") {
+    const { id, last4 } = picked;
+    return { method: "key", name: `****${last4}`, id: choice?.id, keyLeft, source: () => savedKey(keyEntryOf(account), id, last4) };
   }
-  const login = { method: choice?.method ?? null, name: null, id: choice?.id, keyLeft: choice?.keyLeft };
-  if (!account) return login;
+  const login = { ...none, method: picked?.method ?? null, keyLeft };
   const found = profilesOf(account);
-  const name = found.length === 1 ? found[0] : found.find((one) => choice?.profiles.includes(one));
+  const name = found.length === 1 ? found[0] : found.find((one) => picked?.profiles.includes(one));
   if (!name) return { ...login, profiles: found.length ? "many" : "none" };
   return { ...login, name, source: { sso: name }, profiles: found.length > 1 ? "many" : undefined };
 }
@@ -53,9 +56,11 @@ export function currentLogin(account: string | undefined, choice = readChoice())
 /** 화면에서 본 로그인. 브라우저가 `AwsStatus`에서 받은 값을 그대로 돌려보낸다. */
 export type SeenLogin = { method?: unknown; name?: unknown; id?: unknown };
 
-/** 화면에서 본 로그인이 지금도 그대로인지. 끝 4자리가 같은 다른 키나 같은 프로필의 재로그인도 구분한다. 프로필 이름은 환경마다 달라 보지 않는다. */
-export const isSeen = ({ method, name, id }: SeenLogin, choice = readChoice()) =>
-  id === choice?.id && method === (!choice || choice.method === "none" ? null : choice.method) && (choice?.method !== "key" || name === `****${choice.last4}`);
+/** 화면에서 본 `account`의 로그인이 지금도 그대로인지. 끝 4자리가 같은 다른 키나 같은 프로필의 재로그인도 구분한다. 프로필 이름은 쓸 때마다 찾는 것이라 보지 않는다. */
+export function isSeen({ method, name, id }: SeenLogin, choice: AwsChoice | null, account: string) {
+  const picked = loginOf(choice, account);
+  return id === choice?.id && method === (!picked || picked.method === "none" ? null : picked.method) && (picked?.method !== "key" || name === `****${picked.last4}`);
+}
 
 const ignore = () => {};
 /** SDK는 자격 증명을 갱신하지 못하면 계정 정보가 든 오류 원문을 콘솔에 찍는다. 이것을 넘기면 찍지 않는다. */

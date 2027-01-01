@@ -41,7 +41,7 @@ const MINUTE = 60_000;
 /** 정각에서 5분 지난 때. 다음 자동 수집은 5분 뒤다. */
 const NOW = Date.parse("2026-01-02T00:05:00Z");
 type Props = Parameters<typeof Collect>[0];
-const LOGIN = { method: "sso", name: "sample-a", id: "a" } as const;
+const LOGIN = "a";
 /** 마지막 수집이 지금부터 `minutes`분 전인 화면. */
 const props = (minutes: number | null, more: Partial<Props> = {}): Props => ({
   env: "qa",
@@ -189,7 +189,7 @@ test.each([
 
 test("AWS 로그인이 바뀌어도 누르지 않으면 바로 수집하지 않는다", async () => {
   await show(props(5));
-  await show(props(5, { login: { ...LOGIN, id: "b" } }));
+  await show(props(5, { login: "b" }));
   await vi.advanceTimersByTimeAsync(4 * MINUTE);
   expect(sent).not.toHaveBeenCalled();
 });
@@ -278,7 +278,7 @@ test("화면에서 본 로그인이 바뀌었다고 하면 알리고 화면을 �
   answers({ error: "changed" });
   await button(props(5))!.props.onClick!();
   expect(refresh).toHaveBeenCalledOnce();
-  const next = props(5, { login: { ...LOGIN, id: "b" } });
+  const next = props(5, { login: "b" });
   await show(next);
   expect(text(draw(next))).toContain("그사이 AWS 연결이 바뀌어 수집하지 않았습니다.");
   expect(sent).toHaveBeenCalledOnce();
@@ -428,13 +428,13 @@ test("보고 있는 환경이 아니어도 실패한 환경과 이유를 보이�
   const live = props(5, { env: "live", state: "disconnected", ready: true, failures: [{ env: "qd", error: "closed" }, { env: "live", error: "aws" }] });
   await show(live);
   expect(button(live)).toBeDefined();
-  expect(text(draw(live))).toContain("AWS 로그인이 풀려 수집하지 못했습니다.");
+  expect(text(draw(live))).toContain("AWS 로그인이 없거나 풀려 수집하지 못했습니다.");
   expect(text(draw(live))).toMatch(/QD\s+수집 안 됨.*QD :\s+이 환경은 앱에서 수집하도록 열려 있지 않습니다/);
   answers({ envs: [{ env: "qd", result: { error: "aws" } }, { env: "qa", result: { ok: true, saved: 1, restored: 0, unread: 0 } }, { env: "live", result: { ok: true, saved: 7, restored: 0, unread: 0 } }] });
   await button(live)!.props.onClick!();
   const shown = text(draw(live));
   expect(shown).toContain("실행 7건 확인");
-  expect(shown).toMatch(/QD :\s+AWS 로그인이 풀려/);
+  expect(shown).toMatch(/QD :\s+AWS 로그인이 없거나 풀려/);
   expect(shown).not.toMatch(/실행 1건|열려 있지 않습니다/);
   const at = autoTimes();
   await vi.advanceTimersByTimeAsync(6 * MINUTE);

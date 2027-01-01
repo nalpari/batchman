@@ -59,7 +59,8 @@ export async function ask<T = AwsLoginResult>(body: object): Promise<T | { error
 /** 배치 설정의 표를 만드는 파일. */
 export const ENV_SQL = "supabase/migrations/20261231060000_env.sql";
 
-type View = "choose" | "sso" | "key" | "forget" | "waiting";
+/** `forget`은 지금 쓰는 키를, `left`는 전에 저장한 키를 지우는 화면. */
+type View = "choose" | "sso" | "key" | "forget" | "left" | "waiting";
 
 export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setup, pending }: AwsStatus & { env: Env["key"]; pending: boolean }) {
   const router = useRouter();
@@ -107,11 +108,11 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
   async function openLeft() {
     setAction("left");
     setSending(true);
-    const result = await ask<{ tag: string | null; last4?: string } | { error: "key-left" }>({ action: "left" });
+    const result = await ask<{ tag: string | null; last4?: string } | { error: "key-left" | "setup" }>({ action: "left", env });
     setSending(false);
     if ("error" in result) return setError(result.error);
     setLeft(result);
-    show("forget");
+    show("left");
   }
 
   function submitKey(event: SubmitEvent<HTMLFormElement>) {
@@ -142,8 +143,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
 
   const connected = state === "connected";
   const label = method && name ? `${method === "sso" ? "SSO" : "Key"} · ${name}` : name;
-  /** 지금 연결이 아니라 전에 저장한 키를 지우는 화면. */
-  const leftover = view === "forget" && method !== "key";
+  const leftover = view === "left";
   const back = (
     <button className="btn line" type="button" disabled={busy} onClick={() => show("choose")}>
       뒤로
@@ -169,7 +169,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
               </button>
             </div>
           </>
-        ) : connected || view === "forget" ? (
+        ) : connected || view === "forget" || leftover ? (
           <>
             <p>
               {leftover
@@ -179,15 +179,13 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
             <p>
               {leftover
                 ? "batchman이 이 PC에 저장한 키가 있으면 지웁니다. 지금 연결은 그대로 둡니다."
-                : method === "key"
-                  ? "이 PC에 저장한 키를 지웁니다. 다시 쓰려면 키를 새로 입력해야 합니다."
-                  : "batchman에서만 끊습니다. 이 PC의 AWS 로그인은 그대로 남습니다."}
+                : `batchman에서 이 환경의 AWS 계정만 끊고, 다른 계정의 로그인은 그대로 둡니다. ${method === "key" ? "이 PC에 저장한 이 계정의 키를 지웁니다. 다시 쓰려면 키를 새로 입력해야 합니다." : "이 PC의 AWS 로그인은 그대로 남습니다."}`}
             </p>
             <div className={styles.actions}>
-              <button className="btn" type="button" disabled={busy} onClick={() => send({ action: leftover ? "forget" : "disconnect", method, name, id, tag: leftover ? left?.tag : undefined }, view)}>
+              <button className="btn" type="button" disabled={busy} onClick={() => send({ action: leftover ? "forget" : "disconnect", env, method, name, id, tag: leftover ? left?.tag : undefined }, view)}>
                 {connected && !leftover ? "연결 끊기" : "키 지우기"}
               </button>
-              <button className="btn line" type="button" disabled={busy} onClick={() => (view === "forget" ? show("choose") : setOpen(false))}>
+              <button className="btn line" type="button" disabled={busy} onClick={() => (view === "choose" ? setOpen(false) : show("choose"))}>
                 취소
               </button>
             </div>
@@ -226,7 +224,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
               Secret Access Key
               <input type="password" autoComplete="off" required disabled={busy} />
             </label>
-            <p>AWS가 받아들이면 이 PC의 자격 증명 저장소에 저장합니다.</p>
+            <p>이 환경의 AWS 계정에 쓸 키를 넣으세요. AWS가 받아들이면 이 PC의 자격 증명 저장소에 저장합니다. 계정마다 따로 저장해, 다른 계정의 로그인은 그대로입니다.</p>
             <div className={styles.actions}>
               <button className="btn" type="submit" disabled={busy}>
                 {busy ? <Busy>로그인 중</Busy> : "로그인"}
@@ -251,7 +249,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
             ) : state === "failed" ? (
               <p>AWS에 물어보지 못해 연결됐는지 알 수 없습니다. 네트워크를 확인하고 새로고침하세요.</p>
             ) : state === "mismatch" ? (
-              <p>{method === "key" ? "저장한 Key는 이 환경의 AWS 계정이 아니어서 쓰지 않습니다. SSO로 로그인하세요." : "연결한 AWS 계정이 이 환경의 계정과 다릅니다. PC의 프로필을 확인하고 다시 로그인하세요."}</p>
+              <p>연결한 AWS 계정이 이 환경의 계정과 다릅니다. PC의 프로필을 확인하고 다시 로그인하세요.</p>
             ) : profiles === "none" ? (
               <p>
                 이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. AWS CLI를 설치하고 터미널에서 이 명령으로 그 계정의 프로필을 만들거나, Key로 로그인하세요.
@@ -261,23 +259,19 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
               <p>AWS에 로그인할 방법을 고르세요.</p>
             )}
             {label && <p>지금 설정: {label}</p>}
-            {(!setup || method === "key") && (
+            {!setup && (
               <div className={styles.actions}>
-                {!setup && (
-                  <>
-                    <button className="btn" type="button" disabled={busy} onClick={() => send({ action: "sso", env }, "choose")}>
-                      SSO 로그인
-                    </button>
-                    <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
-                      Key 로그인
-                    </button>
-                    {/* 기억한 프로필이 통하지 않으면 "SSO 로그인"은 계속 그것으로만 간다. */}
-                    {name && profiles === "many" && (
-                      <button className="btn line" type="button" disabled={busy} onClick={() => send({ action: "sso", env, other: true }, "choose")}>
-                        다른 프로필로 로그인
-                      </button>
-                    )}
-                  </>
+                <button className="btn" type="button" disabled={busy} onClick={() => send({ action: "sso", env }, "choose")}>
+                  SSO 로그인
+                </button>
+                <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
+                  Key 로그인
+                </button>
+                {/* 기억한 프로필이 통하지 않으면 "SSO 로그인"은 계속 그것으로만 간다. */}
+                {name && profiles === "many" && (
+                  <button className="btn line" type="button" disabled={busy} onClick={() => send({ action: "sso", env, other: true }, "choose")}>
+                    다른 프로필로 로그인
+                  </button>
                 )}
                 {/* 통하지 않게 된 키도 지울 수 있어야 한다. */}
                 {method === "key" && (

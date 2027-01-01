@@ -31,11 +31,11 @@ export async function POST(request: Request) {
     case "disconnect":
       return Response.json(await disconnect(body));
     case "left":
-      return Response.json(await leftKey());
+      return Response.json(await leftKey(body.env));
     case "forget":
       return Response.json(await forgetKey(body));
     case "collect":
-      return Response.json(await startCollect(body.auto === true, body.login ?? {}));
+      return Response.json(await startCollect(body.auto === true, body.login));
     case "collected":
       return Response.json(collectProgress(body.job));
     case "repo":

@@ -160,7 +160,7 @@ test("AWS에 닿지 못하거나, 연결을 끊어 뒀거나, 자격 증명이 �
   vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout.call(AbortSignal, Math.min(ms, 50)));
   fake.credentials = () => new Promise(() => {});
   expect(await connectRepo("codecommit", "Sample.app_1", "", undefined)).toEqual({ error: "unreachable" });
-  writeChoice({ id: "11111111-1111-4111-8111-111111111111", method: "none" });
+  writeChoice({ id: "11111111-1111-4111-8111-111111111111", accounts: { [A]: { method: "none" } } });
   expect(await connectRepo("codecommit", "Sample.app_1", "", undefined)).toEqual({ error: "aws" });
   expect(calls).toEqual([]);
 });
@@ -365,7 +365,8 @@ test("라이브에만 쓰는 계정의 저장소는 팀 설정이든 직접 연�
 
 test("Key로 로그인했으면 저장소의 계정과 같은 키일 때만 읽는다. SSO 프로필이 있어도 넘어가지 않는다", async () => {
   vi.stubEnv("CODE_REPO", arn(A));
-  writeChoice({ id: "11111111-1111-4111-8111-111111111111", method: "key", last4: "ABCD" });
+  const ID = "11111111-1111-4111-8111-111111111111";
+  writeChoice({ id: ID, accounts: { [A]: { id: ID, method: "key", last4: "ABCD" }, [LIVE]: { id: ID, method: "key", last4: "LIVE" } } });
   fake.keyAccount = A;
   await expect(openRepo(currentRepo(vars())!, vars())).resolves.toBeDefined();
   expect(fake.sources).toEqual([expect.any(Function)]);
@@ -374,6 +375,18 @@ test("Key로 로그인했으면 저장소의 계정과 같은 키일 때만 읽�
   await expect(openRepo(currentRepo(vars())!, vars())).rejects.toMatchObject({ reason: "aws" });
   expect(await connectRepo("codecommit", "Sample.app_1", "", connectedRepo()!.id)).toEqual({ error: "aws" });
   expect(fake.sources).toEqual([]);
+});
+
+test("저장소의 계정에 저장한 키로 읽는다. 라이브를 분석할 때도 라이브의 키를 쓰지 않는다", async () => {
+  vi.stubEnv("CODE_REPO", arn(A));
+  const ID = "11111111-1111-4111-8111-111111111111";
+  const secretAccessKey = "sample";
+  const KEYS = { [A]: "AKIAEXAMPLEEXAMPQAQA", [LIVE]: "AKIAEXAMPLEEXAMPLIVE" };
+  writeChoice({ id: ID, accounts: Object.fromEntries(Object.entries(KEYS).map(([account, key]) => [account, { id: ID, method: "key", last4: key.slice(-4) }])) });
+  for (const [account, accessKeyId] of Object.entries(KEYS)) vault.items.set(`batchman/aws-key-${account}`, JSON.stringify({ id: ID, accessKeyId, secretAccessKey }));
+  fake.keyAccount = A;
+  await openRepo(currentRepo(vars())!, vars());
+  expect(await (fake.sources[0] as () => Promise<object>)()).toEqual({ accessKeyId: KEYS[A], secretAccessKey });
 });
 
 test("코드 보기는 처음에 켜져 있고, 끄면 어느 저장소도 쓰지 않으며, 껐는지 알 수 없으면 끈 것으로 본다", async () => {

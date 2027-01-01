@@ -67,15 +67,15 @@ async function main() {
   let reader;
   try {
     const { name, source, profiles } = currentLogin(accountOf(env, vars));
-    if (profiles === "none") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. aws configure sso로 만든 뒤 다시 하세요.");
+    if (profiles === "none") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. aws configure sso로 만들거나, batchman에서 이 환경을 보며 Key로 로그인한 뒤 다시 하세요.");
     if (!name && profiles === "many") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 여러 개입니다. batchman 화면에서 하나로 로그인한 뒤 실행하세요.");
-    if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
+    if (!name) return stop("batchman에서 이 환경의 AWS 연결을 끊어 두었습니다. 화면에서 이 환경을 보며 다시 연결한 뒤 실행하세요.");
     // 이 환경의 계정인 것이 확인됐을 때만 읽는다.
     const state = await checkAws(source, { account: accountOf(env, vars), region: vars("AWS_REGION") });
     if (state !== "connected") {
       const why = {
         mismatch: "로그인한 것이 이 환경과 다른 AWS 계정입니다. batchman 화면에서 이 환경의 계정으로 로그인하세요.",
-        disconnected: "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요.",
+        disconnected: "AWS 로그인이 없거나 풀렸습니다. batchman에서 이 환경을 보며 로그인한 뒤 다시 하세요.",
         failed: "AWS 계정을 확인하지 못했습니다. 네트워크와 AWS_REGION을 확인하고 다시 하세요.",
       };
       return stop(why[state]);
@@ -89,7 +89,7 @@ async function main() {
     events = await within(signal, readLog(env, vars, source, { task_id: args.id, started_at, stopped_at }, signal));
   } catch (error) {
     // 오류 원문에는 계정 번호나 설정값이 들어 있을 수 있어 이름만 찍는다.
-    const hint = stateOf(error) === "disconnected" ? "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요." : "권한, 네트워크, 로그 그룹 설정을 확인하세요.";
+    const hint = stateOf(error) === "disconnected" ? "AWS 로그인이 없거나 풀렸습니다. batchman에서 이 환경을 보며 로그인한 뒤 다시 하세요." : "권한, 네트워크, 로그 그룹 설정을 확인하세요.";
     return stop(`로그를 읽지 못했습니다 (${error?.name ?? "알 수 없음"}). ${hint}`);
   }
   if (!events) return stop("이 태스크의 로그를 찾지 못했습니다. 태스크 ID와 --at을 확인하세요. 보관 기간이 지났을 수도 있습니다.");

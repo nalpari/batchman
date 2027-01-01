@@ -10,9 +10,7 @@ import {
   credentialsFor,
   currentLogin,
   forgetAws,
-  isSeen,
   NETWORK,
-  type SeenLogin,
   silent,
   type Source,
   stateOf,
@@ -29,8 +27,6 @@ type Reason =
   | "unread"
   /** 관리자가 이 환경의 앱 수집을 열지 않았다. */
   | "closed"
-  /** 로그인한 Key의 계정이 아닌 환경이다. */
-  | "key"
   /** 환경에 정한 AWS 계정이 아니다. */
   | "account"
   | "aws"
@@ -101,8 +97,7 @@ const AWS_REASON = { failed: "unreachable", disconnected: "aws", mismatch: "acco
 /** 읽기 직전의 확인. 연결됐으면 null. */
 async function awsProblem(env: Env, vars: Vars, source: Source) {
   const state = await checkAws(source, targetOf(env, vars));
-  if (state === "connected") return null;
-  return state === "mismatch" && typeof source === "function" ? "key" : AWS_REASON[state];
+  return state === "connected" ? null : AWS_REASON[state];
 }
 /** `missingVars()`로 계정 번호가 있는 것을 확인한 뒤에 부른다. */
 const targetOf = (env: Env, vars: Vars) => ({ account: accountOf(env, vars)!, region: vars("AWS_REGION") });
@@ -228,9 +223,9 @@ async function collectAndAnalyze(env: Env, vars: Vars, source: Source | undefine
 /**
  * 설정한 환경을 모두 수집한다. 아직 도는 환경은 겹쳐 시작하지 않고 하던 것을 함께 기다린다.
  * 첫 수집은 몇 분 걸릴 수 있어 기다리지 않고 바로 답한다. 결과는 `collectProgress()`로 묻는다.
- * `seen`은 화면에서 본 AWS 로그인이다. 그사이 바뀌었으면 시작하지 않는다.
+ * `seen`은 화면에서 본 `AwsStatus`의 `id`다. 어느 계정의 로그인이든 그사이 바뀌었으면 시작하지 않는다.
  */
-export async function startCollect(auto: boolean, seen: SeenLogin): Promise<CollectResult> {
+export async function startCollect(auto: boolean, seen: unknown): Promise<CollectResult> {
   const team = await teamEnv();
   if ("error" in team) return { error: team.error === "sql" ? "setup" : "unread" };
   const { vars, left } = team;
@@ -240,7 +235,7 @@ export async function startCollect(auto: boolean, seen: SeenLogin): Promise<Coll
   let logins;
   try {
     const choice = readChoice();
-    if (!isSeen(seen, choice)) return { error: "changed" };
+    if (seen !== choice?.id) return { error: "changed" };
     logins = targets.map((env) => ({ env, source: currentLogin(accountOf(env, vars), choice).source }));
   } catch {
     return { error: "aws" }; // 무엇을 골랐는지 모른다.
