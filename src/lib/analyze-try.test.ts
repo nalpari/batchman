@@ -197,7 +197,7 @@ test("시각을 주지 않으면 지난 14일에서 찾는다", async () => {
 
 test.each([
   ["AI를 고르지 않았으면", () => rmSync(join(home, ".batchman", "ai.json")), "AI를 고르지 않아", 0],
-  ["로그인이 풀렸으면", () => void (login = false), "Claude에 로그인되어 있지 않습니다", 1],
+  ["로그인이 풀렸으면", () => void (login = false), "Claude에 구독 계정으로 로그인되어 있지 않습니다. API 키로 로그인한 것은 쓰지 않습니다", 1],
 ])("%s 가린 로그까지만 보이고 AI에는 보내지 않는다", async (_, change, expected, times) => {
   change();
   const { code, out } = await run([TASK], READY());

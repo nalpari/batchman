@@ -286,8 +286,16 @@ test("설치돼 있지 않으면 아무것도 실행하지 않는다", async () 
 test.each<[AiId, string, string]>([
   ["claude", `console.log(JSON.stringify({ loggedIn: true, email: "user@example.com" }, null, 2));`, "ok"],
   ["claude", `console.log(JSON.stringify({ loggedIn: false }, null, 2)); process.exitCode = 1;`, "login"],
+  ["claude", `console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }, null, 2));`, "ok"],
+  // 사용한 만큼 요금이 나가는 로그인은 쓰지 않는다.
+  ...["api_key", "api_key_helper", "third_party"].map((method): [AiId, string, string] => ["claude", `console.log(JSON.stringify({ loggedIn: true, authMethod: "${method}" }, null, 2));`, "login"]),
   ["claude", `process.exitCode = 1;`, "unknown"],
   ["gpt", `console.log("Logged in using ChatGPT");`, "ok"],
+  ["gpt", `console.error("WARNING: API key configured elsewhere"); console.error("Logged in using ChatGPT");`, "ok"],
+  ["gpt", `console.log("API key configured - sk-fake-***00000\\nAuthentication is checked when you send a request.");`, "login"],
+  ["gpt", `console.error("Logged in using an API key - sk-fake-***00000");`, "login"],
+  ["gpt", `console.log("Logged in using Amazon Bedrock API key");`, "login"],
+  ["gpt", `console.log("Logged in using access token");`, "ok"],
   ["gpt", `console.error("Not logged in"); process.exitCode = 1;`, "login"],
   ["gpt", `console.error("config error"); process.exitCode = 1;`, "unknown"],
   ["gemini", `console.log("gemini-4-neon-low");`, "ok"],
@@ -295,6 +303,7 @@ test.each<[AiId, string, string]>([
   ["gemini", `console.error("dial tcp: no such host"); process.exitCode = 1;`, "unknown"],
   ["grok", `console.log("You are logged in with example.com.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  * grok-4.7 (default)");`, "ok"],
   ["grok", `console.log("You are not authenticated.\\n\\nDefault model: default\\n\\nAvailable models:\\n  * default (default)");`, "login"],
+  ["grok", `console.log("You are using XAI_API_KEY.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  * grok-4.7 (default)");`, "login"],
   // 없는 모델을 부르면 다른 모델이 조용히 답한다.
   ["grok", `console.log("You are logged in with example.com.\\n\\nDefault model: grok-4.70\\n\\nAvailable models:\\n  * grok-4.70 (default)");`, "unknown"],
   ["grok", `console.log("알 수 없는 출력");`, "unknown"],

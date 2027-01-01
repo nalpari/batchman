@@ -51,7 +51,7 @@ type Blocked = ReturnType<typeof analyzeBlock>;
 export const BLOCKED: Record<NonNullable<Blocked>, string> = {
   nochoice: "이 PC에서 분석할 AI를 고르지 않았습니다. AI를 고른 PC에서 분석하면 여기에 나옵니다.",
   install: "고른 AI 프로그램을 이 PC에서 찾지 못했습니다. 설치한 뒤 설정에서 다시 확인하세요.",
-  login: "고른 AI에 로그인이 필요합니다. 로그인한 뒤 설정에서 다시 확인하세요.",
+  login: "고른 AI에 구독 계정으로 로그인해야 합니다. API 키로 로그인한 것은 쓰지 않습니다. 로그인한 뒤 설정에서 다시 확인하세요.",
   limit: "고른 AI의 구독 한도가 찼습니다. 다른 AI를 고르거나 나중에 설정에서 다시 확인하세요.",
   sql: "분석을 저장할 준비가 되지 않았습니다. Supabase의 SQL Editor에서 supabase/migrations/20261228013000_analyses.sql을 다시 실행하세요.",
 };

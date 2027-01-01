@@ -21,12 +21,13 @@ const SECTIONS: [Section, string][] = [
 ];
 const STATE: Record<AiState | "checking", string> = { ok: "사용 가능", install: "설치 필요", login: "로그인 필요", unknown: "확인 못 함", checking: "확인 중" };
 const DEPTH: Record<Effort, string> = { low: "낮음", medium: "보통", high: "높음" };
+const subscribe = (program: string) => `이 PC에서 ${program}에 구독 계정으로 로그인한 뒤 다시 확인하세요. API 키로 로그인한 것은 쓰지 않습니다.`;
 /** 설치하거나 로그인할 프로그램. 뒤에 조사를 붙여 둔다. */
 const TODO: Record<AiId, Record<"install" | "login", string>> = {
-  claude: { install: "이 PC에 Claude Code를 설치한 뒤 다시 확인하세요.", login: "이 PC에서 Claude Code에 로그인한 뒤 다시 확인하세요." },
-  gpt: { install: "이 PC에 Codex를 설치한 뒤 다시 확인하세요.", login: "이 PC에서 Codex에 로그인한 뒤 다시 확인하세요." },
-  gemini: { install: "이 PC에 Antigravity CLI를 설치한 뒤 다시 확인하세요.", login: "이 PC에서 Antigravity에 로그인한 뒤 다시 확인하세요." },
-  grok: { install: "이 PC에 Grok CLI를 설치한 뒤 다시 확인하세요.", login: "이 PC에서 Grok CLI에 로그인한 뒤 다시 확인하세요." },
+  claude: { install: "이 PC에 Claude Code를 설치한 뒤 다시 확인하세요.", login: subscribe("Claude Code") },
+  gpt: { install: "이 PC에 Codex를 설치한 뒤 다시 확인하세요.", login: subscribe("Codex") },
+  gemini: { install: "이 PC에 Antigravity CLI를 설치한 뒤 다시 확인하세요.", login: subscribe("Antigravity") },
+  grok: { install: "이 PC에 Grok CLI를 설치한 뒤 다시 확인하세요.", login: subscribe("Grok CLI") },
 };
 const FAILED = {
   choice: "고를 수 없는 모델이라 저장하지 않았습니다. 새로고침한 뒤 다시 고르세요.",

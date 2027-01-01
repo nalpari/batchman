@@ -114,7 +114,7 @@ async function main() {
   const { name } = AIS.find(({ id }) => id === choice.ai);
   const state = await checkAi(choice.ai, signal);
   if (state !== "ok") {
-    const why = { install: `이 PC에서 ${name} 프로그램을 찾지 못했습니다`, login: `${name}에 로그인되어 있지 않습니다`, unknown: `${name}의 상태를 확인하지 못했습니다` }[state];
+    const why = { install: `이 PC에서 ${name} 프로그램을 찾지 못했습니다`, login: `${name}에 구독 계정으로 로그인되어 있지 않습니다. API 키로 로그인한 것은 쓰지 않습니다`, unknown: `${name}의 상태를 확인하지 못했습니다` }[state];
     return stop(`${why}. AI에 묻지 않았습니다.`);
   }
 

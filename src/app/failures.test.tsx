@@ -84,7 +84,7 @@ test.each([
   [{ state: "failed", error: "credit", final: false }, null, "분석하던 AI 구독의 한도가 찼습니다. 다음 수집이"],
   [{ state: "failed", error: "constructor", final: true }, null, "분석하는 중에 문제가 생겼습니다. 더 분석하지 않습니다."],
   [{ state: "waiting" }, "install", "고른 AI 프로그램을 이 PC에서 찾지 못했습니다."],
-  [{ state: "waiting" }, "login", "고른 AI에 로그인이 필요합니다."],
+  [{ state: "waiting" }, "login", "고른 AI에 구독 계정으로 로그인해야 합니다. API 키로 로그인한 것은 쓰지 않습니다."],
   [{ state: "waiting" }, "limit", "고른 AI의 구독 한도가 찼습니다."],
   [{ state: "waiting" }, "sql", "SQL Editor에서"],
   [{ state: "nolog" }, null, "시작하지 못해 로그가 없습니다"],

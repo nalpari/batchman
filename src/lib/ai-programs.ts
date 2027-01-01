@@ -63,7 +63,7 @@ type Program = {
   timeout?: number;
   /** `folder`에는 규칙과 형식처럼 비밀이 아닌 것만 쓴다. `cwd`는 그 안의 빈 폴더다. */
   plan: (request: Request, folder: string, cwd: string) => Plan | Promise<Plan>;
-  /** 로그를 보내지 않고 로그인을 확인한다. */
+  /** 로그를 보내지 않고 로그인을 확인한다. 쓴 만큼 요금이 나가는 로그인(API 키, 클라우드)이 확인되면 `login`이다. 구독만 쓴다. */
   check: { args: string[]; read: (output: Output) => "ok" | "login" | "unknown" };
 };
 
@@ -102,7 +102,8 @@ const claude: Program = {
     args: ["auth", "status"],
     read({ stdout }) {
       const state = stdout.match(/"loggedIn":\s*(true|false)/)?.[1];
-      return state === "true" ? "ok" : state === "false" ? "login" : "unknown";
+      const method = stdout.match(/"authMethod":\s*"([^"]*)"/)?.[1] ?? "claude.ai"; // 적지 않는 버전도 있다.
+      return state === "true" && method === "claude.ai" ? "ok" : state ? "login" : "unknown";
     },
   },
 };
@@ -151,7 +152,12 @@ const codex: Program = {
   },
   check: {
     args: ["login", "status"],
-    read: ({ code, stdout, stderr }) => (code === 0 ? "ok" : /not logged in/i.test(stdout + stderr) ? "login" : "unknown"),
+    read({ code, stdout, stderr }) {
+      const said = `${stdout}\n${stderr}`;
+      // API 키여도 0으로 끝난다.
+      if (code === 0) return /^(?:API key configured|Logged in using (?:an API key|Amazon Bedrock))/im.test(said) ? "login" : "ok";
+      return /not logged in/i.test(said) ? "login" : "unknown";
+    },
   },
 };
 
@@ -244,7 +250,7 @@ const grok: Program = {
     args: ["--no-auto-update", "models"],
     // 로그인하지 않아도 0으로 끝난다.
     read({ stdout }) {
-      if (/not authenticated/i.test(stdout)) return "login";
+      if (/not authenticated|you are using XAI_API_KEY/i.test(stdout)) return "login";
       return /you are logged in/i.test(stdout) && /^[\s*]*grok-4\.7(?:\s|$)/m.test(stdout) ? "ok" : "unknown";
     },
   },

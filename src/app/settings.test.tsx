@@ -256,7 +256,7 @@ test("저장하지 못하면 이유를 말하고 전의 값으로 되돌린다",
 
 test.each([
   ["GPT", "이 PC에 Codex를 설치한 뒤 다시 확인하세요."],
-  ["Gemini", "이 PC에서 Antigravity에 로그인한 뒤 다시 확인하세요."],
+  ["Gemini", "이 PC에서 Antigravity에 구독 계정으로 로그인한 뒤 다시 확인하세요. API 키로 로그인한 것은 쓰지 않습니다."],
 ])("%s: 쓸 수 없으면 할 일을 알리고 모델을 고르지 못한다", async (name, todo) => {
   press("설정");
   await settle();
