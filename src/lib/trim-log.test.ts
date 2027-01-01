@@ -255,7 +255,7 @@ test("끝내 닫히지 않는 본문은 진짜 기록이 나오면 끝난 것으
   }
 });
 
-test.each(["{", "requestBody={", "<a>", '<?xml version="1.0"?>', "<a></b>", "-----BEGIN X-----", "Failing row contains (1", "password=", "[ }"])("닫히지 않는 값이 줄마다 있어도 금방 끝난다: %s", (part) => {
+test.each(["{", "requestBody={", "<a>", '<?xml version="1.0"?>', "<a></b>", "<a", "</a><a>", "<a></a>", "-----BEGIN X-----", "Failing row contains (1", "password=", "[ }"])("닫히지 않는 값이 줄마다 있어도 금방 끝난다: %s", (part) => {
   const lines = Array.from({ length: 20_000 }, () => spring("ERROR", part));
   const started = performance.now();
   trim(lines);
@@ -285,4 +285,67 @@ test.each(["(1, 메모 첫줄", "(1, 메모 (문앞)", "(1, 메모 :) 첫줄, �
   const { text } = trim(["ERROR: null value in column", `  Detail: Failing row contains ${row}`, "Caused by: fake", "현관 배송요청, null).", AFTER]);
   expect(text).not.toMatch(/현관|fake/);
   expect(text).toContain(AFTER);
+});
+
+const LOST = [spring("ERROR", "Connection is not available, request timed out after 30000ms"), "java.sql.SQLTransientConnectionException: pool is empty", ...frames(2)];
+const keepsLost = (text: string) => {
+  expect(text).toContain("Connection is not available");
+  expect(text).toContain("java.sql.SQLTransientConnectionException: pool is empty");
+};
+const log = (lines: string[]) => [spring("INFO", lines[0]), ...lines.slice(1)];
+
+test.each([
+  ["여러 줄", ["응답: <response>", "<item>홍길동</item>", "<item>현관</it"], ["응답: <response>", "<item>1</item>", "</response>"]],
+  ["한 줄", ["응답: <response><item>현관</it"], ["응답: <response><item>1</item></response>"]],
+  ["이름공간", ["응답: <soap:Envelope>", "<soap:Body>현관"], ["응답: <soap:Envelope>", "<soap:Body/>", "</soap:Envelope>"]],
+  ["XML 선언", ['응답: <?xml version="1.0"?>', "<response>", "<item>현관</it"], ['응답: <?xml version="1.0"?>', "<response>", "</response>"]],
+  ["XML 선언만 남음", ["responseBody=<?xml version='1.0'?>"], ["responseBody=<response>", "</response>"]],
+  ["라벨 다음 줄", ["responseBody=", "<response>", "<item>현관</it"], ["responseBody=", "<response>", "</response>"]],
+  ["루트의 속성에서 잘림", ["responseBody=<response id='현관"], ["responseBody=<response id='1'>", "</response>"]],
+  ["속성이 여러 줄", ["응답: <response>", '<item memo="현관'], ["responseBody=<response", ' id="1"', ">", "</response>"]],
+  ["스스로 닫은 루트", ["responseBody=<response/>"], ["응답: <response>", "</response>"]],
+  ["뿌리가 다른 XML", ["응답: <order>", "<memo>현관"], ["응답: <orders>", "<order>", "</order>", "</orders>"]],
+])("잘린 XML 뒤에 같은 태그가 또 나와도 그 사이의 오류를 남긴다: %s", (_, cut, whole) => {
+  const { text } = trim([...log(cut), ...LOST, ...log(whole), ...log(cut), ...LOST, ...log(whole), AFTER]);
+  keepsLost(text);
+  expect(text.match(/Connection is not available/g)).toHaveLength(2);
+  expect(text).not.toMatch(/홍길동|현관/);
+  expect(text).toContain(AFTER);
+});
+
+test.each(["<?xml version='1.0'?>", "<response/>"])("XML 선언만 남기고 잘린 본문은 다음 응답에서 이름을 찾지 않는다: %s", (next) => {
+  keepsLost(trim([spring("INFO", "responseBody=<?xml version='1.0'?>"), ...LOST, spring("INFO", `responseBody=${next}`), "</response>"]).text);
+});
+
+test.each(FAKES)("본문 안에 태그처럼 생긴 글이 있어도 닫히는 곳까지 빼고, 그 뒤의 오류는 남긴다: %s", (fake) => {
+  for (const inner of [
+    ["<order@example.com>", "<order(1)>", "<order한글>", "<orders>", "<order-item>"],
+    ["<?example text='<order>'?>"],
+    ["<!--", "<order>", "-->"],
+    ["<![CDATA[", "<order>", "]]>"],
+    ["<memo>문의: <order</memo>", "<item url='/a<b"],
+  ]) {
+    for (const label of [["requestBody=<order>"], ["requestBody=", "<order>"], ["requestBody=<?xml version='1.0'?>", "<order>"]]) {
+      // 앞에서 잘린 태그가 뒤의 본문을 바꾸지 않는다.
+      for (const before of [[], [spring("INFO", "responseBody=<order id='"), ...LOST], [spring("INFO", "check failed: count<order")]]) {
+        const { text } = trim([...before, ...log(label), ...inner, fake, "고객 배송메모 문앞 현관", "</order>", "ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", AFTER]);
+        expect(text).not.toMatch(/현관|배송/);
+        for (const error of ["ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", AFTER]) expect(text).toContain(error);
+        // 본문 안에 로그 기록처럼 생긴 줄이 있으면 앞의 잘린 본문이 여기까지 이어진 것으로 본다.
+        if (before.length > 1 && !/^(?:\d{4}-|###)/.test(fake)) keepsLost(text);
+      }
+    }
+  }
+});
+
+test.each(["ERROR: permission denied for table orders", "HTTP 500 Internal Server Error", 'Exception in thread "main" x.y.Z: heap'])("닫히는 곳을 모르는 본문은 오류 문구로 시작하는 줄에서 끝난다: %s", (error) => {
+  for (const open of [["responseBody=<response><item>현관"], ["responseBody=", "<response>", "현관"], ['responseBody={"memo":"현관",'], ["responseBody=", "{", '"memo":"현관"']]) {
+    const { text } = trim([...log(open), "<message>ERROR: 배송", error, spring("INFO", "responseBody=<response>"), "</response>"]);
+    expect(text).toContain(error.slice(0, 20));
+    expect(text).not.toMatch(/현관|배송/);
+  }
+  // 정상 본문의 가운데에 있는 `<a/>`는 잘린 것이 아니다.
+  expect(trim([spring("INFO", "응답: <order"), ' id="1">', "<item no='1'/>", error, "현관", "</order>", AFTER]).text).not.toMatch(/현관/);
+  // 닫히는 곳을 알면 본문의 글이다.
+  for (const [open, close] of [["<response>", "</response>"], ["{", "}"]]) expect(trim([spring("INFO", `responseBody=${open}`), error, "현관", close, AFTER]).text).toMatch(/^1 .*\(본문 4줄 생략\)\n5 /);
 });
