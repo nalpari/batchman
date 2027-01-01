@@ -4,7 +4,7 @@ import { POST } from "./route";
 const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
   guard: { local: true, user: {} as object | null, wait: undefined as Promise<void> | undefined },
   login: {
-    startSso: vi.fn<(env: unknown, profile: unknown) => object>(() => ({ pending: true })),
+    startSso: vi.fn<(env: unknown, profile: unknown, other: unknown) => object>(() => ({ pending: true })),
     ssoProgress: vi.fn(() => ({ pending: true })),
     cancelSso: vi.fn(() => ({ pending: true })),
     loginWithKey: vi.fn(async () => ({ ok: true })),
@@ -69,7 +69,9 @@ test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action)
 test("받은 값을 넘긴다", async () => {
   await send({ action: "sso", env: "live" });
   await send({ action: "sso", env: "qa", profile: "sample-sso" });
-  expect(login.startSso.mock.calls).toEqual([["live", undefined], ["qa", "sample-sso"]]);
+  await send({ action: "sso", env: "qa", other: true });
+  await send({ action: "sso", env: "qa", other: "x" });
+  expect(login.startSso.mock.calls).toEqual([["live", undefined, false], ["qa", "sample-sso", false], ["qa", undefined, true], ["qa", undefined, false]]);
   await send({ action: "repo-code", on: false });
   expect(repo.setReadsCode).toHaveBeenCalledWith(false);
   await send({ action: "key", accessKeyId: "a", secretAccessKey: "b", env: "live" });

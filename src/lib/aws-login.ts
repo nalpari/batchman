@@ -170,9 +170,10 @@ function remembered() {
 
 /**
  * 보고 있던 환경의 계정에 맞는 프로필로 로그인한다. 하나면 바로 하고, 여러 개면 전에 고른 것으로 하거나 고르게 한다. `picked`는 사람이 고른 것이다.
+ * `other`면 전에 고른 것이 있어도 다시 고르게 한다. 그대로 눌러 같은 것으로 또 가지 않도록 전에 고른 것을 맨 뒤에 둔다.
  * 브라우저 창에서 로그인하는 동안 기다리지 않고 바로 답한다. 결과는 `ssoProgress()`로 묻는다.
  */
-export async function startSso(envKey: unknown, picked: unknown): Promise<AwsLoginResult> {
+export async function startSso(envKey: unknown, picked: unknown, other = false): Promise<AwsLoginResult> {
   const target = await targetOf(envKey);
   if (!target) return { error: "setup" };
   const found = profilesOf(target.account);
@@ -182,6 +183,7 @@ export async function startSso(envKey: unknown, picked: unknown): Promise<AwsLog
     const known = found.length > 1 ? remembered() : found;
     profile = found.find((one) => known.includes(one));
     if (!profile) return { choose: found };
+    if (other && found.length > 1) return { choose: [...found.filter((one) => one !== profile), profile] };
   }
   if (!profile) return { error: "no-profile" };
   const now = work();

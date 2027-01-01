@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   switch (body?.action) {
     case "sso":
-      return Response.json(await startSso(body.env, body.profile));
+      return Response.json(await startSso(body.env, body.profile, body.other === true));
     case "progress":
       return Response.json(ssoProgress());
     case "cancel":

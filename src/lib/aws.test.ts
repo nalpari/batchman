@@ -156,7 +156,11 @@ test("맞는 프로필이 여러 개면 고른 것만 쓰고, 고르지 않았�
   expect(await getAwsStatus(ask, QA)).toEqual({ state: "disconnected", method: null, name: null, profiles: "many" });
   expect(ask).not.toHaveBeenCalled();
   writeChoice({ id: CHOICE, method: "sso", profiles: ["sample-live", "sample-b"] });
-  expect(await getAwsStatus(ask, QA)).toEqual({ state: "connected", method: "sso", name: "sample-b", id: CHOICE });
+  expect(await getAwsStatus(ask, QA)).toEqual({ state: "connected", method: "sso", name: "sample-b", id: CHOICE, profiles: "many" });
+  // AWS가 받아들이지 않아도 다른 것이 있다고 알린다. 하나뿐이거나 Key로 로그인했으면 알리지 않는다.
+  expect(await getAwsStatus(refuse(fail("CredentialsProviderError")), QA)).toEqual({ state: "disconnected", method: "sso", name: "sample-b", id: CHOICE, profiles: "many" });
+  expect(currentLogin(OTHER).profiles).toBeUndefined();
+  expect(currentLogin(IDENTITY.Account, { id: CHOICE, method: "key", last4: "ABCD" }).profiles).toBeUndefined();
   // 예전 모양의 파일에 적힌 것도 고른 것으로 본다.
   writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify({ id: CHOICE, method: "sso", profile: "sample-a" }));
   expect(currentLogin(IDENTITY.Account).source).toEqual({ sso: "sample-a" });

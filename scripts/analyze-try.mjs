@@ -68,7 +68,7 @@ async function main() {
   try {
     const { name, source, profiles } = currentLogin(accountOf(env, vars));
     if (profiles === "none") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. aws configure sso로 만든 뒤 다시 하세요.");
-    if (profiles === "many") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 여러 개입니다. batchman 화면에서 하나로 로그인한 뒤 실행하세요.");
+    if (!name && profiles === "many") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 여러 개입니다. batchman 화면에서 하나로 로그인한 뒤 실행하세요.");
     if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
     // 이 환경의 계정인 것이 확인됐을 때만 읽는다.
     const state = await checkAws(source, { account: accountOf(env, vars), region: vars("AWS_REGION") });

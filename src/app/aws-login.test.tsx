@@ -110,6 +110,31 @@ test("맞는 프로필이 여러 개면 고르게 하고, 고른 것과 보고 �
   expect(JSON.parse(sent.mock.calls[1][1].body)).toEqual({ action: "sso", env: "qa", profile: "sample-b" });
 });
 
+const OTHER = "다른 프로필로 로그인";
+test("기억한 프로필이 통하지 않으면 다른 프로필을 고르게 하고, 고른 것을 보낸다", async () => {
+  const rejected: Props = { ...SSO, state: "disconnected", profiles: "many" };
+  sent.mockResolvedValueOnce(Response.json({ choose: ["sample-b", "sample-sso"] }));
+  await press(rejected, OTHER);
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "sso", env: "qa", other: true });
+  expect(elements(draw(rejected)).filter(({ type }) => type === "option").map((one) => text(one))).toEqual(["sample-b", "sample-sso"]);
+  sent.mockResolvedValueOnce(Response.json({ pending: true }));
+  submit({ querySelector: () => ({ value: "sample-b" }) });
+  await vi.waitFor(() => expect(text(draw(rejected))).toContain("브라우저에 뜬 AWS 창에서"));
+  expect(JSON.parse(sent.mock.calls[1][1].body)).toEqual({ action: "sso", env: "qa", profile: "sample-b" });
+});
+
+test.each([
+  ["AWS가 거절함", true, { ...SSO, state: "disconnected", profiles: "many" }],
+  ["확인 실패", true, { ...SSO, state: "failed", profiles: "many" }],
+  ["다른 계정", true, { ...SSO, state: "mismatch", profiles: "many" }],
+  ["프로필이 하나뿐", false, { ...SSO, state: "disconnected" }],
+  ["고른 적 없음", false, { ...NONE, profiles: "many" }],
+  ["Key로 로그인", false, KEY],
+  ["연결됨", false, { ...SSO, profiles: "many" }],
+] as [string, boolean, Props][])("다른 프로필로 로그인하는 버튼: %s → %s", (_, shown, props) => {
+  expect(text(draw(props)).includes(OTHER)).toBe(shown);
+});
+
 test("맞는 프로필이 없으면 필요한 것을 알리고, Key 로그인은 그대로 된다", async () => {
   sent.mockResolvedValueOnce(Response.json({ error: "no-profile" }));
   await press({ ...NONE, profiles: "none" }, "SSO 로그인");

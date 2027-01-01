@@ -17,7 +17,7 @@ export type AwsStatus = {
   id?: string;
   /** 저장한 키가 남아 있을 수 있어 지우라고 안내한다. */
   keyLeft?: true;
-  /** 이 환경의 계정에 맞는 SSO 프로필이 이 PC에 없거나, 여러 개인데 고르지 않았다. */
+  /** 이 환경의 계정에 맞는 SSO 프로필이 이 PC에 없거나, 여러 개다. 여러 개인데 `name`이 없으면 고르지 않은 것이다. */
   profiles?: "none" | "many";
   /** AWS에 묻지 못한 이유. 배치 설정의 표가 없거나, 설정을 읽지 못했거나, 이 환경의 계정 번호가 없다. */
   setup?: "sql" | "unread" | "account";
@@ -46,7 +46,8 @@ export function currentLogin(account: string | undefined, choice = readChoice())
   if (!account) return login;
   const found = profilesOf(account);
   const name = found.length === 1 ? found[0] : found.find((one) => choice?.profiles.includes(one));
-  return name ? { ...login, name, source: { sso: name } } : { ...login, profiles: found.length ? "many" : "none" };
+  if (!name) return { ...login, profiles: found.length ? "many" : "none" };
+  return { ...login, name, source: { sso: name }, profiles: found.length > 1 ? "many" : undefined };
 }
 
 /** 화면에서 본 로그인. 브라우저가 `AwsStatus`에서 받은 값을 그대로 돌려보낸다. */

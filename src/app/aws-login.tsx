@@ -271,6 +271,12 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setu
                     <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
                       Key 로그인
                     </button>
+                    {/* 기억한 프로필이 통하지 않으면 "SSO 로그인"은 계속 그것으로만 간다. */}
+                    {name && profiles === "many" && (
+                      <button className="btn line" type="button" disabled={busy} onClick={() => send({ action: "sso", env, other: true }, "choose")}>
+                        다른 프로필로 로그인
+                      </button>
+                    )}
                   </>
                 )}
                 {/* 통하지 않게 된 키도 지울 수 있어야 한다. */}

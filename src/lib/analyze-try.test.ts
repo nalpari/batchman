@@ -251,6 +251,20 @@ test("맞는 프로필이 없으면 다른 프로필로 읽지 않고 멈춘다"
   expect(names()).toEqual([]);
 }, 20_000);
 
+test("맞는 프로필이 여러 개면 고른 것으로 읽고, 고른 적이 없으면 멈춘다", async () => {
+  const config = join(home, ".aws", "config");
+  writeFileSync(config, readFileSync(config, "utf8").replaceAll("222222222222", "111111111111"));
+  const { code, out } = await run([TASK], READY());
+  expect(code).toBe(1);
+  expect(out).toContain("여러 개입니다");
+  expect(names()).toEqual([]);
+  writeFileSync(join(home, ".batchman", "aws-login.json"), JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", method: "sso", profiles: ["other"] }));
+  const picked = await run([TASK], READY());
+  expect(picked.out).not.toContain("여러 개입니다");
+  expect(picked.code).toBe(0);
+  expect(names()).toContain("GetLogEvents");
+}, 20_000);
+
 test("CODE_REPO만 있어도 코드를 보고, 앱에서 코드 보기를 껐으면 보지 않는다", async () => {
   const env = { ...READY(), CODE_REPO: "arn:aws:codecommit:us-east-1:111111111111:sample-app" };
   expect((await run([TASK], env)).out).toContain("저장소: CodeCommit · sample-app");

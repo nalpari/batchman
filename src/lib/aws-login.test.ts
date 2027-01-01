@@ -633,6 +633,38 @@ test("맞는 프로필이 하나면 고르게 하지 않고, 여러 개면 한 �
   expect(await startSso("qa", undefined)).toHaveProperty("choose");
 });
 
+test("기억한 프로필이 있어도 다시 고를 수 있다. 지금 것은 맨 뒤에 두고, 고른 것으로 로그인하면 그것을 기억한다", async () => {
+  // 고른 적이 없으면 찾은 차례 그대로다.
+  expect(await startSso("qa", undefined, true)).toEqual({ choose: ["sample-indented", "sample-sso", "sample-old"] });
+  writeChoice({ id: OLD_ID, method: "sso", profiles: ["sample-live", "sample-indented"] });
+  expect(await startSso("qa", undefined, true)).toEqual({ choose: ["sample-sso", "sample-old", "sample-indented"] });
+  expect(fake.spawned).toEqual([]);
+  expect(readChoice()).toMatchObject({ id: OLD_ID });
+  await startSso("qa", "sample-old");
+  await finished();
+  expect(readChoice()).toMatchObject({ method: "sso", profiles: ["sample-live", "sample-old"] });
+  await startSso("qa", undefined);
+  await finished();
+  expect(fake.spawned.map(({ args }) => args.at(-1))).toEqual(["sample-old", "sample-old"]);
+  // 다시 고르겠다고 해도 목록에 없는 것은 받지 않고, 하나뿐이면 바로 한다.
+  expect(await startSso("qa", "sample-live", true)).toEqual({ error: "no-profile" });
+  expect(await startSso("live", undefined, true)).toEqual({ pending: true });
+  await finished();
+});
+
+test.each([
+  ["실패", "process.exit(1)", "failed"],
+  ["그만둠", HANG, "cancelled"],
+])("다른 프로필로 로그인하다 %s: 전에 기억한 것이 남는다", async (_, script, error) => {
+  pickSso();
+  fake.script = script;
+  expect(await startSso("qa", "sample-old")).toEqual({ pending: true });
+  if (error === "cancelled") cancelSso();
+  await finished();
+  expect(ssoProgress()).toEqual({ error });
+  expect(readChoice()).toEqual({ id: OLD_ID, method: "sso", profiles: ["sample-sso"] });
+});
+
 test("라이브로 로그인해도 다른 계정에는 그 프로필을 쓰지 않는다", async () => {
   await startSso("live", undefined);
   await finished();
