@@ -5,6 +5,7 @@ import { getAllowedUser } from "@/lib/auth";
 import { envOf, hrefFor } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
 import { currentTime, getRecentRuns } from "@/lib/runs";
+import { teamEnv } from "@/lib/team-env";
 import { Account } from "./account";
 import { AnalysisWatch } from "./analysis-watch";
 import { AwsConnection, Collecting } from "./aws-status";
@@ -26,13 +27,13 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   const now = currentTime();
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
   const local = await isLocalRequest();
-  const [recent, failures] = await Promise.all([getRecentRuns(env.code, now), getFailures(env.code, now)]);
+  const [recent, failures, team] = await Promise.all([getRecentRuns(env.code, now), getFailures(env.code, now), teamEnv()]);
 
   return (
     <div className="wrap">
       <header className="top">
         <Brand href={hrefFor("/", env)} />
-        <EnvSwitch env={env} />
+        <EnvSwitch env={env} vars={"vars" in team ? team.vars : undefined} />
         <AwsConnection env={env} />
         <Account name={user.name} email={user.email} />
         <SettingsMenu />

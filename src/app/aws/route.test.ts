@@ -4,7 +4,7 @@ import { POST } from "./route";
 const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
   guard: { local: true, user: {} as object | null, wait: undefined as Promise<void> | undefined },
   login: {
-    startSso: vi.fn(() => ({ pending: true })),
+    startSso: vi.fn<(env: unknown, profile: unknown) => object>(() => ({ pending: true })),
     ssoProgress: vi.fn(() => ({ pending: true })),
     cancelSso: vi.fn(() => ({ pending: true })),
     loginWithKey: vi.fn(async () => ({ ok: true })),
@@ -17,7 +17,7 @@ const { guard, login, collect, analyze, repo } = vi.hoisted(() => ({
     collectProgress: vi.fn(() => ({ pending: true })),
     startRedo: vi.fn(async () => ({ ok: true })),
   },
-  repo: { connectRepo: vi.fn(async () => ({ ok: true })), disconnectRepo: vi.fn(async () => ({ ok: true })) },
+  repo: { connectRepo: vi.fn(async () => ({ ok: true })), disconnectRepo: vi.fn(async () => ({ ok: true })), setReadsCode: vi.fn(() => ({ ok: true })), checkRepo: vi.fn(async () => ({ ok: true })) },
   analyze: {
     analyzeProgress: vi.fn(() => ({ running: false, done: 0 })),
     aiSettings: vi.fn(() => ({ choice: null, auto: true, blocked: "nochoice" })),
@@ -31,7 +31,6 @@ vi.mock("@/lib/aws-login", () => login);
 vi.mock("@/lib/collect", () => collect);
 vi.mock("@/lib/analyze", () => analyze);
 vi.mock("@/lib/repo", () => repo);
-vi.mock("@/lib/aws-choice", () => ({ ssoProfiles: async () => ["sample-sso"] }));
 
 beforeEach(() => {
   Object.assign(guard, { local: true, user: {}, wait: undefined });
@@ -47,7 +46,7 @@ const send = (body: unknown, origin: string | null = SITE) =>
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
-const ACTIONS = ["profiles", "sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed", "repo", "repo-off", "redo", "ai", "ai-save", "ai-check"];
+const ACTIONS = ["sso", "progress", "cancel", "key", "disconnect", "left", "forget", "collect", "collected", "analyzed", "repo", "repo-off", "repo-code", "repo-check", "redo", "ai", "ai-save", "ai-check"];
 
 test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action) => {
   const closed = async (origin?: string | null) => {
@@ -68,9 +67,11 @@ test.each(ACTIONS)("%s: 가드를 모두 통과해야만 연다", async (action)
 });
 
 test("받은 값을 넘긴다", async () => {
-  expect(await (await send({ action: "profiles" })).json()).toEqual({ profiles: ["sample-sso"] });
-  await send({ action: "sso", profile: "sample-sso" });
-  expect(login.startSso).toHaveBeenCalledWith("sample-sso");
+  await send({ action: "sso", env: "live" });
+  await send({ action: "sso", env: "qa", profile: "sample-sso" });
+  expect(login.startSso.mock.calls).toEqual([["live", undefined], ["qa", "sample-sso"]]);
+  await send({ action: "repo-code", on: false });
+  expect(repo.setReadsCode).toHaveBeenCalledWith(false);
   await send({ action: "key", accessKeyId: "a", secretAccessKey: "b", env: "live" });
   expect(login.loginWithKey).toHaveBeenCalledWith("a", "b", "live");
   const seen = { method: "key", name: "****ABCD", id: "x" };

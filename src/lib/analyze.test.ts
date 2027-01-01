@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { varsOf } from "./env-vars";
 import { ENVS } from "./envs";
 import { fakeCodeCommit } from "./fake-codecommit";
 import type { AiChoice } from "./ai-models";
@@ -13,12 +14,15 @@ import { readAi, writeAi } from "./ai-choice";
 import type { AiState } from "./ai-programs";
 import { aiSettings, analyzeBlock, analyzeProgress, cancelAnalyze, recheckAi, redoAnalyze, saveAi, startAnalyze } from "./analyze";
 import { DiagnoseError } from "./diagnose-error";
+import { setReadsCode } from "./repo";
 
 // AWS, AI 프로그램, Supabase의 답만 흉내 내고 나머지는 실제로 돌린다.
+const hook = vi.hoisted(() => ({ before: () => {} }));
 const ai = vi.hoisted(() => ({ check: vi.fn(), ask: vi.fn() }));
 vi.mock("./ai-programs", () => ({
   checkAi: ai.check,
   askAi: async (...all: Parameters<typeof import("./ai-programs").askAi>) => {
+    hook.before();
     all[5]();
     return ai.ask(...all);
   },
@@ -31,10 +35,12 @@ vi.mock("./within", async (original) => {
 });
 vi.mock("./aws", async (original) => ({
   ...(await original<typeof import("./aws")>()),
-  credentialsFor: (source: unknown) => async () => ({ accessKeyId: source === "sample-live" ? "AKIALIVE" : "AKIAEXAMPLEEXAMPLE00", secretAccessKey: "sample" }),
+  credentialsFor: (source: { sso: string }) => async () => ({ accessKeyId: source.sso === "sample-live" ? "AKIALIVE" : "AKIAEXAMPLEEXAMPLE00", secretAccessKey: "sample" }),
 }));
 
 const [, QA, LIVE] = ENVS;
+/** 설정은 환경 변수로 흉내 낸다. */
+const vars = () => varsOf(process.env);
 const STREAM = "p/app/t1";
 const message = (level: string, text: string) => `2026-01-02T14:05:06.123+09:00 ${level} 1 --- [app] [main] c.s.Sample : ${text}`;
 type Answer = { status?: number; body: object };
@@ -100,7 +106,12 @@ beforeEach(() => {
     BATCH_QA_FAMILY: "f",
     BATCH_QA_CONTAINER: "app",
     BATCH_QA_LOG_GROUP: "g",
+    BATCH_QA_ACCOUNT: "123456789012",
   })) vi.stubEnv(name, value);
+  vi.stubEnv("AWS_CONFIG_FILE", undefined);
+  vi.stubEnv("CODE_REPO", undefined);
+  mkdirSync(join(home, ".aws"));
+  writeFileSync(join(home, ".aws", "config"), "[profile sample]\nsso_start_url = https://sso.example.com/start\nsso_region = us-east-1\nsso_account_id = 123456789012\nsso_role_name = Sample\n");
   writeAi({ choice: OPUS, auto: true });
   aws = {
     FilterLogEvents: () => ({ body: { events: [{ logStreamName: "p/other/t1" }, { logStreamName: STREAM }, { logStreamName: "p/app/t2" }] } }),
@@ -139,7 +150,7 @@ const setLive = () => {
   vi.stubEnv("BATCH_LIVE_CONTAINER", "app");
 };
 async function run() {
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(analyzeProgress().running).toBe(false), 5_000);
 }
 
@@ -177,7 +188,7 @@ test("AI를 고르지 않았으면 데이터베이스도 AI도 부르지 않는�
   await run();
   expect([queue.length, awsCalls, sent, checks]).toEqual([1, [], [], []]);
   expect(analyzeBlock()).toBe("nochoice");
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ error: "blocked" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ error: "blocked" });
 });
 
 test("자동 분석을 끄면 저절로 하지 않고, 하나씩 다시 받는 것은 한다", async () => {
@@ -186,7 +197,7 @@ test("자동 분석을 끄면 저절로 하지 않고, 하나씩 다시 받는 �
   expect([started, checks, sent]).toEqual([0, [], []]);
   expect(analyzeBlock()).toBeNull();
   redo = () => ({ data: task("t1"), error: null });
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ ok: true });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ ok: true });
   await idle();
   expect(finished).toHaveLength(1);
 });
@@ -275,12 +286,12 @@ test("바꾼 뒤에 전의 모델이 거절돼도 새로 고른 모델은 막지
 test("바꾸기 전 모델의 늦은 오류가 지금 모델의 막힘을 풀지 않는다", async () => {
   let fail = () => {};
   reply = () => (askedOf.at(-1)!.ai === "claude" ? new Promise<never>((_, no) => (fail = () => no(new DiagnoseError("key")))) : refuse("credit")());
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(sent).toHaveLength(1), 5_000);
   saveAi({ choice: LUNA });
   setLive();
   queue = [task("t1")];
-  startAnalyze(LIVE, "sample-live", db);
+  startAnalyze(LIVE, vars(), { sso: "sample-live" }, db);
   await vi.waitFor(() => expect(analyzeBlock()).toBe("limit"), 5_000);
   fail();
   await idle();
@@ -291,11 +302,11 @@ test("바꾸기 전 모델의 늦은 오류가 지금 모델의 막힘을 풀지
 test("다른 환경에서 막히면 이어서 하던 환경도 새 실행을 맡지 않는다", async () => {
   let done = () => {};
   reply = () => (sent.length === 1 ? new Promise((yes) => (done = () => yes(ANSWER))) : refuse("credit")());
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(sent).toHaveLength(1), 5_000);
   setLive();
   queue = [task("t1")];
-  startAnalyze(LIVE, "sample-live", db);
+  startAnalyze(LIVE, vars(), { sso: "sample-live" }, db);
   await vi.waitFor(() => expect(analyzeBlock()).toBe("limit"), 5_000);
   queue = [task("t1")];
   done();
@@ -305,7 +316,7 @@ test("다른 환경에서 막히면 이어서 하던 환경도 새 실행을 맡
   await recheckAi("claude", true);
   redo = () => expect.fail("맡으면 안 된다");
   reply = refuse("credit");
-  expect(await redoAnalyze(QA, "sample", "t1", async () => (startAnalyze(LIVE, "sample-live", db), await vi.waitFor(() => expect(analyzeBlock()).toBe("limit"), 5_000), { db }))).toEqual({ error: "blocked" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", async () => (startAnalyze(LIVE, vars(), { sso: "sample-live" }, db), await vi.waitFor(() => expect(analyzeBlock()).toBe("limit"), 5_000), { db }))).toEqual({ error: "blocked" });
 });
 
 test("분석하는 사이에 생각 깊이만 바꾸면 다음 실행부터 새 깊이로 한다", async () => {
@@ -379,7 +390,7 @@ test("취소한 뒤에 처리된 AWS 오류는 새 로그인의 상태를 바꾸
     globalThis.batchmanAwsRecent = new Map([["x", { at: Date.now() }]]);
     queue = [task("t1")];
     race.failed = cancelAnalyze;
-    startAnalyze(QA, "sample", db);
+    startAnalyze(QA, vars(), { sso: "sample" }, db);
     await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
     race.failed = () => {};
     expect([finished[0].p_error, globalThis.batchmanAwsRecent.size]).toEqual(["cancelled", 1]);
@@ -396,7 +407,7 @@ test("로그를 읽을 수 없던 환경도 다시 받기로 읽었으면 이어
   await run();
   aws.GetLogEvents = GetLogEvents;
   redo = () => ({ data: task("t1"), error: null });
-  await redoAnalyze(QA, "sample", "t1", ready);
+  await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready);
   await idle();
   queue = [task("t1")];
   await run();
@@ -408,9 +419,9 @@ test("SQL을 실행한 뒤 다시 받으면 막힌 것이 바로 풀린다", asy
   await run();
   expect(analyzeBlock()).toBe("sql");
   redo = () => ({ data: task("t1"), error: null });
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ error: "sql" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ error: "sql" });
   columns = null;
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ ok: true });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ ok: true });
   expect(analyzeBlock()).toBeNull();
   await idle();
 });
@@ -418,11 +429,11 @@ test("SQL을 실행한 뒤 다시 받으면 막힌 것이 바로 풀린다", asy
 test("다시 받기를 누른 뒤 모델을 바꾸면 맡지 않고, 깊이만 바꾸면 새 깊이로 한다", async () => {
   redo = () => expect.fail("맡으면 안 된다");
   ai.check.mockImplementationOnce(async () => (saveAi({ choice: LUNA }), "ok"));
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ error: "cancelled" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ error: "cancelled" });
   expect([awsCalls, sent, finished, analyzeProgress().running]).toEqual([[], [], [], false]);
   redo = () => ({ data: task("t1"), error: null });
   ai.check.mockImplementationOnce(async () => (saveAi({ depth: { ...LUNA, effort: "high" } }), "ok"));
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ ok: true });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ ok: true });
   await idle();
   expect(askedOf).toEqual([{ ...LUNA, effort: "high" }]);
 });
@@ -431,8 +442,8 @@ test.each(["자동", "다시 받기"])("%s: 맡은 뒤에도 AI에 보내기 전
   const { GetLogEvents } = aws;
   aws.GetLogEvents = (body) => (saveAi({ choice: LUNA }), GetLogEvents(body));
   redo = () => ({ data: task("t1"), error: null });
-  if (how === "자동") startAnalyze(QA, "sample", db);
-  else await redoAnalyze(QA, "sample", "t1", ready);
+  if (how === "자동") startAnalyze(QA, vars(), { sso: "sample" }, db);
+  else await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready);
   await idle();
   expect(finished.map(({ p_error }) => p_error)).toEqual(["cancelled"]);
   expect(sent).toEqual([]);
@@ -440,7 +451,7 @@ test.each(["자동", "다시 받기"])("%s: 맡은 뒤에도 AI에 보내기 전
 
 test("다시 받기를 맡는 사이에 AWS 연결이 바뀌면 멈췄다고 남기고 알린다", async () => {
   redo = () => (cancelAnalyze(), { data: task("t1"), error: null });
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ error: "cancelled" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ error: "cancelled" });
   expect(finished).toEqual([expect.objectContaining({ p_task_id: "t1", p_error: "cancelled" })]);
   expect([awsCalls, sent, analyzeProgress().running]).toEqual([[], [], false]);
 });
@@ -486,7 +497,7 @@ test("여러 줄이 든 이벤트로도 읽는 양의 한도를 넘지 못한다
 
 test("한 번에 다섯 건까지만 하고, 겹쳐 돌지 않는다", async () => {
   queue = Array.from({ length: 8 }, () => task("t1"));
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await run();
   expect([finished.length, queue.length]).toEqual([5, 3]);
 });
@@ -515,7 +526,7 @@ test("보내기 전에 멈추면 횟수에 넣지 않는 이유를 남긴다", a
   queue = [task("t1"), task("t1")];
   const { GetLogEvents } = aws;
   aws.GetLogEvents = (body) => (cancelAnalyze(), GetLogEvents(body));
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect(finished[0]).toMatchObject({ p_error: "cancelled" });
   expect([queue.length, sent.length]).toEqual([1, 0]);
@@ -524,7 +535,7 @@ test("보내기 전에 멈추면 횟수에 넣지 않는 이유를 남긴다", a
 test("AI에 보낸 뒤에 멈추거나 시간이 다 되면 횟수에 넣는 이유를 남긴다", async () => {
   queue = [task("t1"), task("t1")];
   reply = () => (cancelAnalyze(), Promise.reject(new Error("멈춤")));
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect(finished[0]).toMatchObject({ p_error: "interrupted" });
   expect(queue).toHaveLength(1);
@@ -540,7 +551,7 @@ test("AI에 보낸 뒤에 멈추거나 시간이 다 되면 횟수에 넣는 이
 test("맡는 사이에 멈췄으면 로그도 읽지 않는다", async () => {
   queue = [task("t1")];
   const slow = { ...db, rpc: (name: string, args: object) => (name === "start_analysis" && cancelAnalyze(), db.rpc(name, args)) };
-  startAnalyze(QA, "sample", slow as unknown as SupabaseClient);
+  startAnalyze(QA, vars(), { sso: "sample" }, slow as unknown as SupabaseClient);
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect(finished[0]).toMatchObject({ p_error: "cancelled" });
   expect([awsCalls, sent]).toEqual([[], []]);
@@ -612,7 +623,7 @@ test("AWS 연결을 끊으면 소스를 읽는 것도 멈추고 AI에 보내지 
   connectRepo({ [FILE]: "x" });
   const { GetRepository } = aws;
   aws.GetRepository = (body) => (cancelAnalyze(), GetRepository(body));
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect(finished[0]).toMatchObject({ p_error: "cancelled" });
   expect([sent, awsCalls.some(({ name }) => name === "GetFile")]).toEqual([[], false]);
@@ -675,7 +686,7 @@ test("로그를 읽자마자 기한이 지나도 횟수에 넣고, 맡는 사이
   queue = [task("t1")];
   const expire = limitOf();
   const slow = { ...db, rpc: (name: string, args: object) => (name === "start_analysis" && expire(), db.rpc(name, args)) };
-  startAnalyze(QA, "sample", slow as unknown as SupabaseClient);
+  startAnalyze(QA, vars(), { sso: "sample" }, slow as unknown as SupabaseClient);
   await vi.waitFor(() => expect(finished).toHaveLength(2), 5_000);
   expect(finished[1]).toMatchObject({ p_error: "cancelled" });
   expect(sent).toEqual([]);
@@ -722,7 +733,7 @@ test("조건 없이 찾을 때는 정해 둔 쪽수와 시간까지만 보고, �
   awsCalls = [];
   queue = [task("t1")];
   aws.FilterLogEvents = busy(cancelAnalyze);
-  startAnalyze(QA, "sample", db);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await vi.waitFor(() => expect(finished).toHaveLength(3), 5_000);
   expect([finished[2], searches().length]).toEqual([expect.objectContaining({ p_error: "cancelled" }), 2]);
 });
@@ -733,7 +744,7 @@ const idle = () => vi.waitFor(() => expect(analyzeProgress().running).toBe(false
 test("고른 실행 하나만 같은 방법으로 다시 분석한다", async () => {
   const asked: object[] = [];
   redo = (args) => (asked.push(args), { data: task("t1"), error: null });
-  expect(await redoAnalyze(QA, "sample", "t1", ready)).toEqual({ ok: true });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)).toEqual({ ok: true });
   expect(analyzeProgress().running).toBe(true);
   await idle();
   expect(asked).toEqual([{ p_env: "qa", p_task_id: "t1" }]);
@@ -743,21 +754,21 @@ test("고른 실행 하나만 같은 방법으로 다시 분석한다", async ()
 
 test("다시 받다가 실패하면 이유를 남긴다", async () => {
   redo = () => ({ data: task("none"), error: null });
-  await redoAnalyze(QA, "sample", "none", ready);
+  await redoAnalyze(QA, vars(), { sso: "sample" }, "none", ready);
   await idle();
   expect(finished).toEqual([expect.objectContaining({ p_error: "nolog" })]);
 });
 
 test("두 번 누르거나 이미 분석하는 중이면 하나만 한다", async () => {
   redo = () => ({ data: task("t1"), error: null });
-  expect(await Promise.all([redoAnalyze(QA, "sample", "t1", ready), redoAnalyze(QA, "sample", "t1", ready)])).toEqual([{ ok: true }, { error: "busy" }]);
-  startAnalyze(QA, "sample", db);
+  expect(await Promise.all([redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready), redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready)])).toEqual([{ ok: true }, { error: "busy" }]);
+  startAnalyze(QA, vars(), { sso: "sample" }, db);
   await idle();
   expect([finished.length, started]).toEqual([1, 0]);
 });
 
 test("맡지 못했으면 로그를 읽거나 AI에 묻지 않고 이유를 돌려준다", async () => {
-  const ask = () => redoAnalyze(QA, "sample", "t1", ready);
+  const ask = () => redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready);
   redo = () => ({ data: { skipped: "limit", retry_in: 130 }, error: null });
   expect(await ask()).toEqual({ skipped: "limit", retryIn: 130 });
   redo = () => ({ data: { skipped: "running" }, error: null });
@@ -767,9 +778,9 @@ test("맡지 못했으면 로그를 읽거나 AI에 묻지 않고 이유를 돌�
   redo = () => ({ error: { code: "42501" } });
   expect(await ask()).toEqual({ error: "closed" });
   redo = () => expect.fail("맡으면 안 된다");
-  expect(await redoAnalyze(QA, "sample", "t1", async () => ({ error: "aws" }))).toEqual({ error: "aws" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", async () => ({ error: "aws" }))).toEqual({ error: "aws" });
   // 확인하는 사이에 AWS 연결이 바뀌었다.
-  expect(await redoAnalyze(QA, "sample", "t1", async () => (cancelAnalyze(), { db }))).toEqual({ error: "cancelled" });
+  expect(await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", async () => (cancelAnalyze(), { db }))).toEqual({ error: "cancelled" });
   state = "unknown";
   expect(await ask()).toEqual({ error: "ai" });
   state = "login";
@@ -781,7 +792,7 @@ test("다시 받는 중에 AWS 연결이 바뀌면 멈춘다", async () => {
   redo = () => ({ data: task("t1"), error: null });
   const { GetLogEvents } = aws;
   aws.GetLogEvents = (body) => (cancelAnalyze(), GetLogEvents(body));
-  await redoAnalyze(QA, "sample", "t1", ready);
+  await redoAnalyze(QA, vars(), { sso: "sample" }, "t1", ready);
   await vi.waitFor(() => expect(finished).toHaveLength(1), 5_000);
   expect([finished[0].p_error, sent.length]).toEqual(["cancelled", 0]);
 });
@@ -799,9 +810,9 @@ test("환경마다 따로 돌고, 그 환경의 설정과 이름으로 읽고 �
   const asked: unknown[] = [];
   const two = { ...db, rpc: (name: string, args: Record<string, unknown>) => (name === "start_analysis" && asked.push(args.p_env), db.rpc(name, args)) } as unknown as SupabaseClient;
   queue = [task("t1"), task("t2")];
-  startAnalyze(QA, "sample", two);
-  startAnalyze(LIVE, "sample-live", two);
-  startAnalyze(LIVE, "sample-live", two); // 같은 환경은 겹치지 않는다.
+  startAnalyze(QA, vars(), { sso: "sample" }, two);
+  startAnalyze(LIVE, vars(), { sso: "sample-live" }, two);
+  startAnalyze(LIVE, vars(), { sso: "sample-live" }, two); // 같은 환경은 겹치지 않는다.
   await idle();
   expect(new Set(asked)).toEqual(new Set(["qa", "prd"]));
   expect(finished.map(({ p_env }) => p_env).sort()).toEqual(["prd", "qa"]);
@@ -813,8 +824,8 @@ test("로그인이 바뀌면 모든 환경의 분석을 멈춘다", async () => 
   for (const name of ["CLUSTER", "FAMILY", "CONTAINER", "LOG_GROUP"]) vi.stubEnv(`BATCH_LIVE_${name}`, "x");
   queue = [task("t1"), task("t2")];
   const never = { ...db, from: () => ({ select: () => ({ limit: () => new Promise(() => {}) }) }) } as unknown as SupabaseClient;
-  startAnalyze(QA, "sample", never);
-  startAnalyze(LIVE, "sample", never);
+  startAnalyze(QA, vars(), { sso: "sample" }, never);
+  startAnalyze(LIVE, vars(), { sso: "sample" }, never);
   expect(analyzeProgress().running).toBe(true);
   cancelAnalyze();
   expect(analyzeProgress().running).toBe(false);
@@ -841,8 +852,8 @@ test("환경마다 자기 계정, 로그 그룹, 실행을 읽고 그 결과를 
     const count = at === "g p/app/qa-1" ? 11 : at === "live-g p/app/live-1" ? 22 : 99;
     return { body: { nextForwardToken: "end", events: nextToken ? [] : [{ timestamp: 1, message: message("ERROR", `${count}건이 실패했습니다.`) }] } };
   };
-  startAnalyze(QA, "sample", two);
-  startAnalyze(LIVE, "sample-live", two);
+  startAnalyze(QA, vars(), { sso: "sample" }, two);
+  startAnalyze(LIVE, vars(), { sso: "sample-live" }, two);
   await idle();
   expect(new Set(awsCalls.map(({ key, body }) => `${key} ${body.logGroupName}`))).toEqual(new Set(["AKIAEXAMPLEEXAMPLE00 g", "AKIALIVE live-g"]));
   const texts = finished.map(({ p_env, p_task_id, p_lease, p_evidence }) => [p_env, p_task_id, p_lease, (p_evidence as { text: string }[])[0].text]);
@@ -869,4 +880,50 @@ test("로그를 읽다가 로그인을 거절당하면 화면이 전에 확인�
     await run();
     expect([finished.at(-1)?.p_error, known()]).toEqual([null, left]);
   }
+});
+
+/** 연결 파일 없이 팀 설정의 저장소만 있게 한다. */
+function teamRepo(files: Record<string, string>) {
+  connectRepo(files);
+  rmSync(join(home, ".batchman", "repo.json"));
+  vi.stubEnv("CODE_REPO", "arn:aws:codecommit:us-east-1:123456789012:sample-app");
+}
+const CODE = { [FILE]: ["class A {", "", "save();", "}"].join("\n") };
+const readCode = () => awsCalls.some(({ name }) => /GetRepository|GetFolder|GetFile/.test(name));
+
+test("연결하지 않아도 팀 설정의 저장소를 보고, 끄면 코드를 읽지도 보내지도 않는다", async () => {
+  teamRepo(CODE);
+  reply = () => ({ ...ANSWER, unknowns: undefined, confirmed: [{ text: "저장합니다.", refs: [{ file: FILE, line: 3 }] }] });
+  await run();
+  expect(sent[0]).toContain("save();");
+  expect(finished[0]).toMatchObject({ p_source_repo: "sample-app", p_source_ref: "a".repeat(40) });
+
+  reply = () => ANSWER;
+  [awsCalls, sent, finished, queue] = [[], [], [], [task("t1")]];
+  expect(setReadsCode(false)).toEqual({ ok: true });
+  await run();
+  expect(readCode()).toBe(false);
+  expect(sent[0]).not.toContain("save();");
+  expect(finished[0]).toMatchObject({ p_error: null, p_source_repo: null });
+});
+
+test("소스를 읽는 중에 코드 보기를 끄면 더 읽지 않고, 읽은 것도 보내지 않는다", async () => {
+  teamRepo(CODE);
+  const { GetFile } = aws;
+  aws.GetFile = (body) => (setReadsCode(false), GetFile(body));
+  await run();
+  expect(awsCalls.at(-1)?.name).toBe("GetFile");
+  expect(sent[0]).not.toContain("save();");
+  expect(finished[0]).toMatchObject({ p_error: null, p_source_repo: null });
+});
+
+test("소스를 다 읽고 AI를 부르기 직전에 코드 보기를 꺼도 보내지 않는다", async () => {
+  teamRepo(CODE);
+  let first = true;
+  // 준비를 마친 뒤 글을 넣기 직전에 부르는 확인(`ready`)에서 꺼진 것을 본다.
+  hook.before = () => void (first && ((first = false), setReadsCode(false)));
+  await run();
+  hook.before = () => {};
+  expect(sent.join()).not.toContain("save();");
+  expect(finished[0]).toMatchObject({ p_error: null, p_source_repo: null });
 });

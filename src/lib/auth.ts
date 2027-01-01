@@ -1,6 +1,7 @@
 import { io } from "next/cache";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
+import { forgetTeamEnv } from "./team-env";
 
 export type AllowedUser = { email: string; name: string };
 
@@ -21,10 +22,23 @@ export const getAllowedUser = cache(async (): Promise<AllowedUser | null> => {
     .maybeSingle();
 
   if (error) console.error("allowed_users 조회 실패", error.code);
-  if (!data) return null;
+  if (!data) {
+    if (!error) forgetTeamEnv(email); // 허용이 풀렸다.
+    return null;
+  }
 
   return { email, name: data.name || auth?.claims.user_metadata?.full_name || email };
 });
+
+/** 이 기기의 세션을 지우고, 그 사람이 읽어 둔 배치 설정을 버린다. 쿠키를 지워야 하므로 Route Handler에서만 부른다. */
+export async function leave() {
+  const { auth } = await createClient();
+  // 누구인지 확인하지 못해도 로그아웃은 한다.
+  const { data } = await auth.getClaims().catch(() => ({ data: null }));
+  await auth.signOut({ scope: "local" });
+  const email = data?.claims.email?.toLowerCase();
+  if (email) forgetTeamEnv(email);
+}
 
 /**
  * 허용된 계정이면 `/`, 아니면 이 기기의 세션을 지우고 거절 화면의 주소를 돌려준다.
@@ -33,7 +47,6 @@ export const getAllowedUser = cache(async (): Promise<AllowedUser | null> => {
 export async function admit() {
   if (await getAllowedUser()) return "/";
 
-  const supabase = await createClient();
-  await supabase.auth.signOut({ scope: "local" });
+  await leave();
   return "/login?state=denied";
 }

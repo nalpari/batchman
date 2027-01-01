@@ -1,24 +1,27 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { checkAws, forgetAws, isSeen, type SeenLogin } from "./aws";
+import { checkAws, forgetAws, isSeen, type SeenLogin, type Target } from "./aws";
 import {
   type AwsChoice,
   type AwsKey,
   deleteKey,
   isKey,
+  profilesOf,
   readChoice,
   saveKey,
-  ssoProfiles,
   storedKey,
   writeChoice,
 } from "./aws-choice";
 import { cancelCollect } from "./collect";
-import { ENVS, findEnv, profileOf } from "./envs";
+import { accountOf, findEnv } from "./envs";
+import { teamEnv } from "./team-env";
 
 /** 브라우저로 나가는 값. `aws`의 출력이나 오류 원문을 넣지 않는다. */
 export type AwsLoginResult =
   | { ok: true }
   | { pending: true }
+  /** 맞는 프로필이 여러 개라 하나를 골라야 한다. */
+  | { choose: string[] }
   | {
       error:
         | "busy"
@@ -27,8 +30,8 @@ export type AwsLoginResult =
         | "timeout"
         | "cancelled"
         | "refused"
-        /** 프로필을 따로 둔 환경이라 Key를 받지 않는다. */
-        | "sso-only"
+        /** 배치 설정을 읽지 못했거나 이 환경의 계정 번호가 없다. */
+        | "setup"
         /** 환경에 정한 계정의 키가 아니다. */
         | "account"
         | "unreachable"
@@ -146,9 +149,41 @@ async function leaveKey(
   return { ok: true };
 }
 
-/** 브라우저 창에서 로그인하는 동안 기다리지 않고 바로 답한다. 결과는 `ssoProgress()`로 묻는다. */
-export async function startSso(profile: unknown): Promise<AwsLoginResult> {
-  if (typeof profile !== "string" || !(await ssoProfiles()).includes(profile)) return { error: "no-profile" };
+/** 보고 있던 환경의 로그인이 어느 계정의 것이어야 하는지. 설정을 읽지 못했거나 계정 번호가 없으면 null. */
+async function targetOf(envKey: unknown): Promise<Target | null> {
+  const env = findEnv(envKey);
+  const team = await teamEnv();
+  if (!env || "error" in team) return null;
+  const account = accountOf(env, team.vars);
+  return account ? { account, region: team.vars("AWS_REGION") } : null;
+}
+
+/** 전에 로그인한 SSO 프로필들. 선택 파일을 읽지 못하면 없는 것으로 보고, 로그인한 뒤에 다시 읽어 알린다. */
+function remembered() {
+  try {
+    const choice = readChoice();
+    return choice?.method === "sso" ? choice.profiles : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 보고 있던 환경의 계정에 맞는 프로필로 로그인한다. 하나면 바로 하고, 여러 개면 전에 고른 것으로 하거나 고르게 한다. `picked`는 사람이 고른 것이다.
+ * 브라우저 창에서 로그인하는 동안 기다리지 않고 바로 답한다. 결과는 `ssoProgress()`로 묻는다.
+ */
+export async function startSso(envKey: unknown, picked: unknown): Promise<AwsLoginResult> {
+  const target = await targetOf(envKey);
+  if (!target) return { error: "setup" };
+  const found = profilesOf(target.account);
+  if (!found.length) return { error: "no-profile" };
+  let profile = found.find((one) => one === picked);
+  if (picked === undefined) {
+    const known = found.length > 1 ? remembered() : found;
+    profile = found.find((one) => known.includes(one));
+    if (!profile) return { choose: found };
+  }
+  if (!profile) return { error: "no-profile" };
   const now = work();
   if (now.busy) return { error: "busy" };
 
@@ -158,10 +193,9 @@ export async function startSso(profile: unknown): Promise<AwsLoginResult> {
     const result = await runSsoLogin(profile, sso);
     if (!("ok" in result)) return result;
     const before = readChoice();
-    // 환경에 따로 둔 프로필은 적지 않는다. 적어 두면 그 설정을 지우거나 바꿨을 때 다른 환경이 그 계정을 읽는다.
-    const isOwn = (name?: string) => ENVS.some((env) => profileOf(env) === name);
-    const shared = isOwn(profile) ? (before?.method === "sso" && !isOwn(before.profile) ? before.profile : undefined) : profile;
-    return leaveKey({ id: randomUUID(), method: "sso", profile: shared }, before, sso);
+    // 다른 계정에서 고른 것은 남긴다.
+    const others = before?.method === "sso" ? before.profiles.filter((one) => !found.includes(one)) : [];
+    return leaveKey({ id: randomUUID(), method: "sso", profiles: [...others, profile] }, before, sso);
   }, (result) => {
     now.result = result;
     now.sso = undefined;
@@ -180,17 +214,14 @@ export function cancelSso(): AwsLoginResult {
   return ssoProgress();
 }
 
-/**
- * AWS가 받아들인 키만 저장한다. `envKey`는 보고 있던 환경이다.
- * 저장한 키는 프로필을 따로 두지 않은 환경이 함께 쓰므로, 따로 둔 환경에서는 받지 않는다. 그 계정의 키로 다른 환경을 읽게 된다.
- */
+/** AWS가 받아들였고 보고 있던 환경의 계정과 같은 키만 저장한다. 다른 환경은 볼 때마다 계정을 대조해 같을 때만 쓴다. */
 export function loginWithKey(accessKeyId: unknown, secret: unknown, envKey: unknown, check = checkAws) {
   return exclusive(async () => {
-    const env = findEnv(envKey);
-    if (!env || profileOf(env)) return { error: "sso-only" };
+    const target = await targetOf(envKey);
+    if (!target) return { error: "setup" };
     const key: AwsKey = { accessKeyId: String(accessKeyId ?? "").trim(), secretAccessKey: String(secret ?? "").trim() };
     if (!isKey(key)) return { error: "refused" };
-    const state = await check(async () => key, env);
+    const state = await check(async () => key, target);
     if (state === "mismatch") return { error: "account" };
     if (state !== "connected") return { error: state === "failed" ? "unreachable" : "refused" };
 

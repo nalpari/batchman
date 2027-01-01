@@ -1,18 +1,26 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { writeChoice } from "./aws-choice";
-import { parseCodeCommit } from "./codecommit";
+import { parseCodeCommit } from "./code-repo";
+import { varsOf } from "./env-vars";
 import { fakeCodeCommit } from "./fake-codecommit";
 import { parseGithub } from "./github";
-import { connectedRepo, connectRepo, disconnectRepo, openRepo } from "./repo";
+import { checkRepo, connectedRepo, connectRepo, currentRepo, disconnectRepo, isConnected, openRepo, readsCode, setReadsCode, teamRepo } from "./repo";
 
 // AWS, GitHub, 자격 증명 저장소의 답만 흉내 내고 SDK는 실제로 돌린다.
 const { fake, vault } = vi.hoisted(() => ({
-  fake: { credentials: async (): Promise<object> => ({}) },
+  fake: {
+    credentials: async (): Promise<object> => ({}),
+    /** SDK에 넘긴 로그인. */
+    sources: [] as unknown[],
+    /** 저장한 키의 계정. */
+    keyAccount: "",
+    team: undefined as object | undefined,
+  },
   vault: { items: new Map<string, string>(), broken: false },
 }));
 vi.mock("@napi-rs/keyring", () => ({
@@ -32,8 +40,15 @@ vi.mock("@napi-rs/keyring", () => ({
 }));
 vi.mock("./aws", async (original) => ({
   ...(await original<typeof import("./aws")>()),
-  credentialsFor: () => () => fake.credentials(),
+  credentialsFor: (source: unknown) => (fake.sources.push(source), () => fake.credentials()),
+  checkAws: async (_: unknown, { account }: { account: string }) => (account === fake.keyAccount ? "connected" : "mismatch"),
 }));
+vi.mock("./team-env", () => ({ teamEnv: async () => fake.team ?? { vars: vars(), left: new AbortController().signal } }));
+
+const [A, B, LIVE] = ["1", "2", "3"].map((n) => n.repeat(12));
+/** 설정은 환경 변수로 흉내 낸다. */
+const vars = () => varsOf(process.env);
+const arn = (account: string, name = "Sample.app_1") => `arn:aws:codecommit:us-east-1:${account}:${name}`;
 
 const URL_OF = (name: string, region = "us-east-1") => `https://git-codecommit.${region}.amazonaws.com/v1/repos/${name}`;
 let home: string;
@@ -65,7 +80,14 @@ beforeEach(() => {
     AWS_REGION: "ap-northeast-1",
     AWS_ENDPOINT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     AWS_MAX_ATTEMPTS: "1",
+    BATCH_QA_ACCOUNT: A,
+    BATCH_LIVE_ACCOUNT: LIVE,
   })) vi.stubEnv(name, value);
+  for (const name of ["AWS_CONFIG_FILE", "BATCH_QD_ACCOUNT", "CODE_REPO"]) vi.stubEnv(name, undefined);
+  mkdirSync(join(home, ".aws"));
+  const section = (name: string, account: string) => `[profile ${name}]\nsso_start_url = https://sso.example.com/start\nsso_region = us-east-1\nsso_account_id = ${account}\nsso_role_name = Sample\n`;
+  writeFileSync(join(home, ".aws", "config"), [section("sample-a", A), section("sample-b", B), section("sample-live", LIVE)].join(""));
+  Object.assign(fake, { sources: [], keyAccount: "", team: undefined });
   vault.items.clear();
   vault.broken = false;
   fake.credentials = async () => ({ accessKeyId: "AKIAEXAMPLEEXAMPLE00", secretAccessKey: "sample" });
@@ -84,13 +106,14 @@ test("CodeCommit 주소나 저장소 이름을 읽는다", () => {
   expect(parseCodeCommit(` ${URL_OF("Sample.app_1", "ap-northeast-2")} `, "us-east-1")).toEqual({ region: "ap-northeast-2", name: "Sample.app_1" });
   expect(parseCodeCommit(`${URL_OF("app", "us-gov-west-1")}/`, "us-east-1")).toEqual({ region: "us-gov-west-1", name: "app" });
   expect(parseCodeCommit("sample-app", "eu-west-1")).toEqual({ region: "eu-west-1", name: "sample-app" });
+  expect(parseCodeCommit(arn(A), "eu-west-1")).toEqual({ region: "us-east-1", name: "Sample.app_1", account: A });
 });
 
 test.each([
   "", " ", "a/b", "sample app", "a".repeat(101), "app.git", "..", ".", URL_OF("app.git"), URL_OF("a/b"), URL_OF(""), `${URL_OF("app")}?x=1`, `${URL_OF("app")}#x`,
   URL_OF("app").replace("https", "http"), URL_OF("app", "evil.example/x"), URL_OF("app", "us-east-1.evil"), URL_OF("app", "US-EAST-1"), URL_OF("app", ""),
   "https://git-codecommit.us-east-1.amazonaws.com.evil.example/v1/repos/app", "https://user:pw@git-codecommit.us-east-1.amazonaws.com/v1/repos/app",
-  "https://evil.example/v1/repos/app", "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/%2e%2e", "ssh://git-codecommit.us-east-1.amazonaws.com/v1/repos/app", null, 3, {},
+  "https://evil.example/v1/repos/app", "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/%2e%2e", arn("1"), arn(A, "app.git"), arn(A, "a:b"), arn(A).replace("codecommit", "s3"), arn(A).replace("us-east-1", "evil/x"), "ssh://git-codecommit.us-east-1.amazonaws.com/v1/repos/app", null, 3, {},
 ])("CodeCommit 저장소가 아닌 것은 거절하고 AWS에 묻지 않는다: %j", async (address) => {
   expect(parseCodeCommit(address, "us-east-1")).toBeNull();
   expect(await connectRepo("codecommit", address, "", undefined)).toEqual({ error: "address" });
@@ -213,10 +236,10 @@ test("토큰은 자격 증명 저장소에만 두고, 그 연결로 읽을 때�
   expect(await connectRepo("github", "sample-org/app", ` ${TOKEN} `, undefined)).toEqual({ ok: true });
   expect(readFileSync(file(), "utf8")).not.toContain(TOKEN);
   expect([...vault.items.keys()]).toEqual(["batchman/github-token"]);
-  await (await openRepo(connectedRepo()!)).resolve(null, new AbortController().signal);
+  await (await openRepo(connectedRepo()!, vars())).resolve(null, new AbortController().signal);
   expect(got.length).toBeGreaterThan(2);
   expect(got.every(({ headers }) => headers.authorization === `Bearer ${TOKEN}`)).toBe(true);
-  await expect(openRepo({ ...connectedRepo()!, id: "11111111-1111-4111-8111-111111111111" })).rejects.toMatchObject({ reason: "token" });
+  await expect(openRepo({ ...connectedRepo()!, id: "11111111-1111-4111-8111-111111111111" }, vars())).rejects.toMatchObject({ reason: "token" });
 });
 
 const status = (code: number, headers = {}) => () => new Response("", { status: code, headers });
@@ -273,7 +296,7 @@ test("연결을 끊거나 바꾸면 이미 연 저장소로도 더 읽지 않는
   const signal = new AbortController().signal;
   const got = github(fine);
   await connectRepo("github", "sample-org/app", TOKEN, undefined);
-  const first = await openRepo(connectedRepo()!);
+  const first = await openRepo(connectedRepo()!, vars());
   await first.resolve(null, signal);
   expect(await disconnectRepo(connectedRepo()!.id)).toEqual({ ok: true });
   got.length = 0;
@@ -282,7 +305,7 @@ test("연결을 끊거나 바꾸면 이미 연 저장소로도 더 읽지 않는
   expect(got).toEqual([]);
 
   await connectRepo("codecommit", "Sample.app_1", "", undefined);
-  const second = await openRepo(connectedRepo()!);
+  const second = await openRepo(connectedRepo()!, vars());
   await connectRepo("github", "sample-org/app", "", connectedRepo()!.id);
   calls.length = 0;
   await expect(second.resolve(null, signal)).rejects.toMatchObject({ reason: "changed" });
@@ -298,11 +321,104 @@ test("동시에 연결하거나 끊어도 토큰과 연결이 어긋나지 않�
     const results = await Promise.all([connectRepo("github", "sample-org/one", TOKEN, id), connectRepo("github", "sample-org/two", other, id)]);
     expect(results).toEqual(expect.arrayContaining([{ ok: true }, { error: "changed" }]));
     const repo = connectedRepo()!;
-    await expect(openRepo(repo)).resolves.toBeDefined();
+    await expect(openRepo(repo, vars())).resolves.toBeDefined();
     expect(JSON.parse(vault.items.get("batchman/github-token")!)).toEqual({ id: repo.id, token: "name" in repo && repo.name === "sample-org/one" ? TOKEN : other });
   }
   const { id } = connectedRepo()!;
   const both = await Promise.all([disconnectRepo(id), connectRepo("github", "sample-org/one", TOKEN, id)]);
   expect(both).toEqual([{ ok: true }, { error: "changed" }]);
   expect([connectedRepo(), vault.items.size]).toEqual([null, 0]);
+});
+
+const signal = new AbortController().signal;
+test("팀 설정의 저장소를 계정에 맞는 프로필로 읽고, PC에서 연결한 것이 있으면 그것을 먼저 쓴다", async () => {
+  expect(currentRepo(vars())).toBeNull();
+  for (const [written, profile] of [[arn(B), "sample-b"], [arn(A), "sample-a"], ["Sample.app_1", "sample-a"], [URL_OF("Sample.app_1"), "sample-a"]]) {
+    vi.stubEnv("CODE_REPO", written);
+    fake.sources = [];
+    const repo = currentRepo(vars())!;
+    expect(repo).toMatchObject({ kind: "codecommit", name: "Sample.app_1" });
+    await expect((await openRepo(repo, vars())).resolve(null, signal)).resolves.toMatchObject({ ref: "a".repeat(40) });
+    expect(fake.sources).toEqual([{ sso: profile }]);
+  }
+  const team = currentRepo(vars())!;
+  const opened = await openRepo(team, vars());
+  await connectRepo("codecommit", "Sample.app_1", "", undefined);
+  expect(currentRepo(vars())!.id).toBe(connectedRepo()!.id);
+  // 팀의 저장소를 읽던 분석은 더 읽지 않는다.
+  expect(isConnected(team)).toBe(false);
+  await expect(opened.read("a".repeat(40), "src/A.java", signal)).rejects.toMatchObject({ reason: "changed" });
+  await disconnectRepo(connectedRepo()!.id);
+  expect(currentRepo(vars())!.id).toBe(team.id);
+});
+
+test("라이브에만 쓰는 계정의 저장소는 팀 설정이든 직접 연결이든 읽지 않는다", async () => {
+  vi.stubEnv("CODE_REPO", arn(LIVE));
+  expect([teamRepo(vars()), currentRepo(vars())]).toEqual([null, null]);
+  expect(await connectRepo("codecommit", arn(LIVE), "", undefined)).toEqual({ error: "live" });
+  expect([calls, fake.sources, existsSync(file())]).toEqual([[], [], false]);
+  // 연결한 뒤에 그 계정이 라이브 것이 됐어도 같다.
+  await connectRepo("codecommit", arn(B), "", undefined);
+  vi.stubEnv("BATCH_LIVE_ACCOUNT", B);
+  await expect(openRepo(connectedRepo()!, vars())).rejects.toMatchObject({ reason: "aws" });
+});
+
+test("Key로 로그인했으면 저장소의 계정과 같은 키일 때만 읽는다. SSO 프로필이 있어도 넘어가지 않는다", async () => {
+  vi.stubEnv("CODE_REPO", arn(A));
+  writeChoice({ id: "11111111-1111-4111-8111-111111111111", method: "key", last4: "ABCD" });
+  fake.keyAccount = A;
+  await expect(openRepo(currentRepo(vars())!, vars())).resolves.toBeDefined();
+  expect(fake.sources).toEqual([expect.any(Function)]);
+  expect(await connectRepo("codecommit", "Sample.app_1", "", undefined)).toEqual({ ok: true });
+  [fake.keyAccount, fake.sources] = [LIVE, []];
+  await expect(openRepo(currentRepo(vars())!, vars())).rejects.toMatchObject({ reason: "aws" });
+  expect(await connectRepo("codecommit", "Sample.app_1", "", connectedRepo()!.id)).toEqual({ error: "aws" });
+  expect(fake.sources).toEqual([]);
+});
+
+test("코드 보기는 처음에 켜져 있고, 끄면 어느 저장소도 쓰지 않으며, 껐는지 알 수 없으면 끈 것으로 본다", async () => {
+  vi.stubEnv("CODE_REPO", arn(A));
+  expect(readsCode()).toBe(true);
+  const team = currentRepo(vars())!;
+  const opened = await openRepo(team, vars());
+  expect(setReadsCode(false)).toEqual({ ok: true });
+  expect([readsCode(), currentRepo(vars()), isConnected(team)]).toEqual([false, null, false]);
+  await expect(opened.resolve(null, signal)).rejects.toMatchObject({ reason: "changed" });
+  await connectRepo("codecommit", "Sample.app_1", "", undefined);
+  expect(currentRepo(vars())).toBeNull();
+  for (const odd of ["true", 1, undefined]) expect(setReadsCode(odd)).toEqual({ error: "failed" });
+  expect(setReadsCode(true)).toEqual({ ok: true });
+  expect(currentRepo(vars())).not.toBeNull();
+  for (const broken of ["{", "null", '{"on":"yes"}']) {
+    writeFileSync(join(home, ".batchman", "code.json"), broken);
+    expect(readsCode()).toBe(false);
+  }
+});
+
+test.each([["읽지 못했으면", () => void (fake.team = { error: "unread" })], ["계정 번호가 없으면", () => void vi.stubEnv("BATCH_QA_ACCOUNT", undefined)]])("배치 설정을 %s CodeCommit을 연결하지 않고, GitHub는 연결한다", async (_, breakIt) => {
+  breakIt();
+  expect(await connectRepo("codecommit", "Sample.app_1", "", undefined)).toEqual({ error: "setup" });
+  expect(calls).toEqual([]);
+  github(fine);
+  expect(await connectRepo("github", "sample-org/app", "", undefined)).toEqual({ ok: true });
+});
+
+test("볼 저장소를 읽을 수 있는지 확인하고 이유를 알린다. 이름만 적었으면 라이브가 아닌 환경의 로그인으로 본다", async () => {
+  expect(await checkRepo()).toEqual({ ok: true });
+  expect(calls).toEqual([]); // 볼 저장소가 없다.
+  vi.stubEnv("CODE_REPO", "Sample.app_1");
+  expect(await checkRepo()).toEqual({ ok: true });
+  expect(fake.sources).toEqual([{ sso: "sample-a" }]);
+  vi.stubEnv("CODE_REPO", "other");
+  expect(await checkRepo()).toEqual({ error: "notfound" });
+  answer = refuse("AccessDeniedException");
+  expect(await checkRepo()).toEqual({ error: "denied" });
+  rmSync(join(home, ".aws"), { recursive: true });
+  expect(await checkRepo()).toEqual({ error: "aws" });
+  // 끄면 묻지도 않는다.
+  setReadsCode(false);
+  calls = [];
+  expect([await checkRepo(), calls]).toEqual([{ ok: true }, []]);
+  fake.team = { error: "unread" };
+  expect(await checkRepo()).toEqual({ error: "setup" });
 });

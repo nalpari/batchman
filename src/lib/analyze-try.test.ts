@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,6 +31,9 @@ beforeAll(async () => {
     if (text.includes("GetCallerIdentity")) {
       if (stsReply) return void response.writeHead(stsReply[0]).end(stsReply[1]);
       return void response.end(`<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::111111111111:user/x</Arn><UserId>X</UserId><Account>111111111111</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`);
+    }
+    if (request.url!.includes("/federation/credentials")) {
+      return void response.setHeader("content-type", "application/json").end(JSON.stringify({ roleCredentials: { accessKeyId: "ASIAEXAMPLE", secretAccessKey: "x", sessionToken: "x", expiration: Date.now() + 3_600_000 } }));
     }
     calls.push({ name, body: text ? JSON.parse(text) : {} });
     const events = [
@@ -77,6 +81,10 @@ beforeEach(() => {
   rmSync(join(home, ".batchman"), { recursive: true, force: true });
   rmSync(join(home, "asked"), { force: true });
   mkdirSync(join(home, ".batchman"));
+  mkdirSync(join(home, ".aws", "sso", "cache"), { recursive: true });
+  const START = "https://sso.example.com/start";
+  writeFileSync(join(home, ".aws", "config"), `[profile sample]\nsso_start_url = ${START}\nsso_region = us-east-1\nsso_account_id = 111111111111\nsso_role_name = Sample\n[profile other]\nsso_start_url = ${START}\nsso_region = us-east-1\nsso_account_id = 222222222222\nsso_role_name = Sample\n`);
+  writeFileSync(join(home, ".aws", "sso", "cache", `${createHash("sha1").update(START).digest("hex")}.json`), JSON.stringify({ accessToken: "x", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }));
   writeFileSync(join(home, ".batchman", "ai.json"), JSON.stringify({ choice: { ai: "claude", model: "opus", effort: "low" }, auto: false }));
 });
 /** AI 프로그램에 넘긴 것. */
@@ -97,13 +105,12 @@ function run(args: string[], env: Record<string, string> = {}) {
 }
 const READY = () => ({
   AWS_ENDPOINT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-  AWS_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
-  AWS_SECRET_ACCESS_KEY: "sample",
   AWS_REGION: "us-east-1",
   BATCH_QA_CLUSTER: "c",
   BATCH_QA_FAMILY: "f",
   BATCH_QA_CONTAINER: "app",
   BATCH_QA_LOG_GROUP: "secret-group",
+  BATCH_QA_ACCOUNT: "111111111111",
 });
 const names = () => calls.map(({ name }) => name);
 
@@ -139,7 +146,7 @@ test("AI에 보낸 그대로의 가린 로그와 확인한 답, 모델을 보이
   expect(asked().map(({ file, args }) => [file, args[0]])).toEqual([["claude", "auth"], ["claude", "-p"]]);
   const sent = asked()[1].input;
   expect(out).toContain(sent.split("\n").slice(1, -1).join("\n"));
-  for (const part of [ANSWER.title, "요청이 실패했습니다. (근거 1번 줄)", "이유는 로그에 없습니다.", "요청을 만드는 코드가 문제로 보입니다.", "연결한 저장소가 없습니다", "모델: Claude Opus", "걸린 시간"]) expect(out).toContain(part);
+  for (const part of [ANSWER.title, "요청이 실패했습니다. (근거 1번 줄)", "이유는 로그에 없습니다.", "요청을 만드는 코드가 문제로 보입니다.", "보는 저장소가 없습니다", "모델: Claude Opus", "걸린 시간"]) expect(out).toContain(part);
   expect(out).not.toMatch(/sample_pay|8812|secret-group|AKIA/);
 }, 20_000);
 
@@ -163,7 +170,7 @@ test("--env로 고른 환경의 설정과 로그 그룹을 쓴다", async () => 
   const missing = await run([TASK, "--env", "live"], READY());
   expect(missing.out).toContain("BATCH_LIVE_LOG_GROUP");
   expect(calls).toEqual([]);
-  const { code, out } = await run([TASK, "--env", "live"], { ...READY(), BATCH_LIVE_CLUSTER: "c", BATCH_LIVE_FAMILY: "f", BATCH_LIVE_CONTAINER: "app", BATCH_LIVE_LOG_GROUP: "live-group" });
+  const { code, out } = await run([TASK, "--env", "live"], { ...READY(), BATCH_LIVE_CLUSTER: "c", BATCH_LIVE_FAMILY: "f", BATCH_LIVE_CONTAINER: "app", BATCH_LIVE_LOG_GROUP: "live-group", BATCH_LIVE_ACCOUNT: "111111111111" });
   expect(code).toBe(0);
   expect(out).toContain("라이브");
   expect(calls[0].body).toMatchObject({ logGroupName: "live-group" });
@@ -217,7 +224,7 @@ test("AWS가 거절하면 오류 원문 없이 이유를 알린다", async () =>
 test("정한 계정과 다르면 로그를 읽지 않고, 계정 번호는 찍지 않는다", async () => {
   const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "222222222222" });
   expect(code).toBe(1);
-  expect(out).toContain("BATCH_QA_ACCOUNT");
+  expect(out).toContain("다른 AWS 계정");
   expect(out).not.toMatch(/\d{12}(?!\d|[a-f])/);
   expect(names()).not.toContain("FilterLogEvents");
   expect((await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "111111111111" })).code).toBe(0);
@@ -235,14 +242,28 @@ test.each([
   expect(out).toContain(expected);
   expect(out).not.toMatch(/1{12}|arn:/);
   expect(names()).toEqual([]);
-  // 계정을 정하지 않았으면 전처럼 STS에 묻지 않고 한다.
-  expect((await run([TASK], READY())).code).toBe(0);
+}, 30_000);
+
+test("맞는 프로필이 없으면 다른 프로필로 읽지 않고 멈춘다", async () => {
+  const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "333333333333" });
+  expect(code).toBe(1);
+  expect(out).toContain("맞는 SSO 프로필");
+  expect(names()).toEqual([]);
+}, 20_000);
+
+test("CODE_REPO만 있어도 코드를 보고, 앱에서 코드 보기를 껐으면 보지 않는다", async () => {
+  const env = { ...READY(), CODE_REPO: "arn:aws:codecommit:us-east-1:111111111111:sample-app" };
+  expect((await run([TASK], env)).out).toContain("저장소: CodeCommit · sample-app");
+  writeFileSync(join(home, ".batchman", "code.json"), '{"on":false}');
+  calls = [];
+  expect((await run([TASK], env)).out).toContain("보는 저장소가 없습니다");
+  expect(names()).not.toContain("GetFolder");
 }, 30_000);
 
 test("계정 번호를 틀리게 적었으면 변수 이름만 알리고 멈춘다", async () => {
   const { code, out } = await run([TASK], { ...READY(), BATCH_QA_ACCOUNT: "1234-" });
   expect(code).toBe(1);
-  expect(out).toContain("BATCH_QA_ACCOUNT (12자리 숫자가 아님)");
+  expect(out).toContain("BATCH_QA_ACCOUNT");
   expect(out).not.toContain("1234-");
   expect(names()).toEqual([]);
 }, 20_000);

@@ -25,6 +25,7 @@ vi.mock("react", async (original) => ({
   },
   startTransition: (update: () => void) => update(),
 }));
+vi.mock("@/lib/team-env", () => ({ teamEnv: async () => ({ error: "unread" }) }));
 vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => ({ name: "홍길동", email: "user@example.com" }) }));
 vi.mock("@/lib/local", () => ({ isLocalRequest: async () => true }));
 vi.mock("@/lib/analyze", () => ({ analyzeProgress: () => ({ ...server.progress }), analyzeBlock: () => null , aiSettings: () => ({ choice: null, auto: true, blocked: null })}));

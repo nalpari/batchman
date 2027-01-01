@@ -5,10 +5,11 @@ import { startTransition, useEffect, useEffectEvent, useRef, useState } from "re
 import { type AiChoice, type AiId, AIS, choose, type Effort, modelName, modelOf } from "@/lib/ai-models";
 import type { AiState } from "@/lib/ai-programs";
 import type { aiSettings, saveAi } from "@/lib/analyze";
+import type { RepoResult } from "@/lib/repo";
 import { type Section, useSettingsStore } from "@/lib/settings-store";
-import { ask } from "./aws-login";
+import { ask, ENV_SQL } from "./aws-login";
 import { Busy } from "./busy";
-import { type Connected, RepoForm } from "./repo-form";
+import { type Connected, RepoForm, type RepoProblem } from "./repo-form";
 import styles from "./settings.module.css";
 
 const SECTIONS: [Section, string][] = [
@@ -39,8 +40,14 @@ type Value = { choice: AiChoice | null; auto: boolean };
 type Props = {
   ai: Ai;
   repo: Connected;
-  /** 환경마다 빠진 항목의 이름. 값은 넘기지 않는다. */
-  envs: { name: string; missing: string[] }[];
+  /** 팀 설정에 있는 저장소의 이름. */
+  team: string | null;
+  /** 분석할 때 코드도 보는지. */
+  code: boolean;
+  /** 배치 설정의 표가 없거나 읽지 못했으면 그 이유. */
+  envProblem: "sql" | "unread" | null;
+  /** 환경마다 빠진 항목의 이름. 값은 넘기지 않는다. `note`는 빠진 것이 없을 때 "준비됨" 대신 보일 글. */
+  envs: { name: string; missing: string[]; note?: string }[];
   version: string;
 };
 
@@ -54,7 +61,7 @@ export function OpenSettings({ blocked }: { blocked: NonNullable<Ai["blocked"]> 
   );
 }
 
-export function Settings({ ai, repo, envs, version }: Props) {
+export function Settings({ ai, repo, team, code, envProblem, envs, version }: Props) {
   const router = useRouter();
   const section = useSettingsStore((state) => state.section);
   const open = useSettingsStore((state) => state.open);
@@ -66,6 +73,7 @@ export function Settings({ ai, repo, envs, version }: Props) {
   const [company, setCompany] = useState<AiId>(ai.choice?.ai ?? "claude");
   const [states, setStates] = useState<Partial<Record<AiId, AiState | "checking">>>({});
   const [error, setError] = useState<keyof typeof FAILED>();
+  const [repoProblem, setRepoProblem] = useState<RepoProblem>();
   /** 서버에서 마지막으로 확인한 값. */
   const saved = useRef(value);
   /** 차례를 기다리는 저장과 조회. 한 줄로 세워, 늦게 온 답이 새 값을 덮지 않게 한다. */
@@ -144,6 +152,21 @@ export function Settings({ ai, repo, envs, version }: Props) {
       window.removeEventListener("focus", back);
     };
   }, [opened]);
+
+  /** 보는 저장소를 읽을 수 있는지는 그 항목을 볼 때 확인한다. */
+  const watched = section === "repo" && code && (repo?.id ?? team);
+  useEffect(() => {
+    if (!watched) return;
+    let left = false;
+    const timer = setTimeout(async () => {
+      const result = await ask<RepoResult>({ action: "repo-check" });
+      if (!left) setRepoProblem("error" in result ? result.error : undefined);
+    });
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, [watched]);
 
   function closed() {
     // 적던 토큰을 화면에 남기지 않는다.
@@ -277,29 +300,38 @@ export function Settings({ ai, repo, envs, version }: Props) {
             </section>
             <section hidden={section !== "repo"}>
               <h3>코드 저장소</h3>
-              <RepoForm key={repo?.id} repo={repo} />
+              <RepoForm key={repo?.id} repo={repo} team={team} code={code} problem={repoProblem} />
             </section>
             <section hidden={section !== "batch"}>
               <h3>배치 설정</h3>
-              <dl>
-                {envs.map(({ name, missing }) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>
-                      {missing.length === 0 ? (
-                        "준비됨"
-                      ) : (
-                        <>
-                          <b>빠진 항목</b>
-                          {missing.map((one) => (
-                            <span key={one}>{one}</span>
-                          ))}
-                        </>
-                      )}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              {envProblem === "sql" ? (
+                <p>
+                  배치 설정의 표가 아직 없습니다. 관리자가 Supabase의 SQL Editor에서 이 파일을 실행해야 합니다.
+                  <code>{ENV_SQL}</code>
+                </p>
+              ) : envProblem === "unread" ? (
+                <p>배치 설정을 읽지 못했습니다. 네트워크를 확인하고 새로고침하세요.</p>
+              ) : (
+                <dl>
+                  {envs.map(({ name, missing, note }) => (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>
+                        {missing.length === 0 ? (
+                          (note ?? "준비됨")
+                        ) : (
+                          <>
+                            <b>빠진 항목</b>
+                            {missing.map((one) => (
+                              <span key={one}>{one}</span>
+                            ))}
+                          </>
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </section>
             <section hidden={section !== "about"}>
               <h3>정보</h3>

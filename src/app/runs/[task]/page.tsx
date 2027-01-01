@@ -7,6 +7,7 @@ import { aiSettings, analyzeProgress } from "@/lib/analyze";
 import { getAllowedUser } from "@/lib/auth";
 import { envOf, hrefFor } from "@/lib/envs";
 import { isLocalRequest } from "@/lib/local";
+import { teamEnv } from "@/lib/team-env";
 import { Account } from "../../account";
 import { AnalysisWatch } from "../../analysis-watch";
 import { Brand } from "../../brand";
@@ -26,7 +27,7 @@ export default async function RunPage({ params, searchParams }: PageProps<"/runs
   const { task } = await params;
   const env = envOf((await searchParams).env);
   const progress = analyzeProgress(); // 결과를 읽기 전에 확인한다.
-  const failure = /^[\w-]{1,64}$/.test(task) ? await getFailure(env.code, task) : null;
+  const [failure, team] = await Promise.all([/^[\w-]{1,64}$/.test(task) ? getFailure(env.code, task) : null, teamEnv()]);
   if (!failure) notFound();
   const local = await isLocalRequest();
   const { blocked, auto } = local ? aiSettings() : { blocked: null, auto: true };
@@ -45,7 +46,7 @@ export default async function RunPage({ params, searchParams }: PageProps<"/runs
         <Link className="dim" href={hrefFor("/", env)}>
           지난 24시간 실행
         </Link>
-        <EnvSwitch env={env} />
+        <EnvSwitch env={env} vars={"vars" in team ? team.vars : undefined} />
         <Account name={user.name} email={user.email} />
         <SettingsMenu />
       </header>

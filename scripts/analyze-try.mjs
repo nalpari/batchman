@@ -17,7 +17,7 @@ const USAGE = `사용법: pnpm analyze:try <태스크 ID> [--at <실행이 멈�
   예: pnpm analyze:try 0123456789abcdef0123456789abcdef --at 2026-01-02T14:05:07+09:00
   --env를 빼면 QA의 실행을 봅니다.
   --at을 빼면 지난 14일의 로그에서 찾아 오래 걸릴 수 있습니다.
-  저장소를 연결해 뒀으면 코드도 봅니다. --commit을 빼면 기본 브랜치의 최신 커밋을 봅니다.
+  CODE_REPO를 적었거나 저장소를 연결해 뒀으면 코드도 봅니다. --commit을 빼면 기본 브랜치의 최신 커밋을 봅니다.
   batchman의 설정에서 고른 AI에 실제로 물어, 그 구독의 한도를 씁니다.`;
 const HOUR = 60 * 60_000;
 
@@ -42,10 +42,12 @@ function readArgs() {
 async function main() {
   const args = readArgs();
   if (!args) return stop(USAGE);
+  const { varsOf } = await import("../src/lib/env-vars.ts");
   const { accountOf, findEnv, missingVars } = await import("../src/lib/envs.ts");
+  const vars = varsOf(process.env);
   const env = findEnv(args.env);
   if (!env) return stop(USAGE);
-  const missing = missingVars(env);
+  const missing = missingVars(env, vars);
   if (missing.length) return stop(`.env.local에 이 값이 없거나 틀렸습니다: ${missing.join(", ")}`);
 
   const { ANALYZE_LIMIT, connectedSource, readLog } = await import("../src/lib/analyze.ts");
@@ -64,14 +66,15 @@ async function main() {
   let events;
   let reader;
   try {
-    const { name, source, otherAccount } = currentLogin(undefined, env);
+    const { name, source, profiles } = currentLogin(accountOf(env, vars));
+    if (profiles === "none") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. aws configure sso로 만든 뒤 다시 하세요.");
+    if (profiles === "many") return stop("이 환경의 AWS 계정에 맞는 SSO 프로필이 여러 개입니다. batchman 화면에서 하나로 로그인한 뒤 실행하세요.");
     if (!name) return stop("batchman에서 AWS 연결을 끊어 두었습니다. 화면에서 다시 연결한 뒤 실행하세요.");
-    if (otherAccount) return stop("이 환경은 다른 AWS 계정이라 Key 로그인으로는 볼 수 없습니다. 화면에서 SSO로 로그인한 뒤 실행하세요.");
-    // 계정을 정했으면 그 계정인 것이 확인됐을 때만 읽는다.
-    const state = accountOf(env) ? await checkAws(source, env) : "connected";
+    // 이 환경의 계정인 것이 확인됐을 때만 읽는다.
+    const state = await checkAws(source, { account: accountOf(env, vars), region: vars("AWS_REGION") });
     if (state !== "connected") {
       const why = {
-        mismatch: `연결한 AWS 계정이 이 환경에 정한 계정(BATCH_${env.key.toUpperCase()}_ACCOUNT)과 다릅니다. 프로필을 확인하세요.`,
+        mismatch: "로그인한 것이 이 환경과 다른 AWS 계정입니다. batchman 화면에서 이 환경의 계정으로 로그인하세요.",
         disconnected: "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요.",
         failed: "AWS 계정을 확인하지 못했습니다. 네트워크와 AWS_REGION을 확인하고 다시 하세요.",
       };
@@ -82,8 +85,8 @@ async function main() {
     // 스트림은 끝날 때 찍히는 줄로도 찾을 수 있어, 멈춘 시각을 알면 그 앞 두 시간만 본다.
     const started = stopped - (args.at === null ? 14 * 24 * HOUR : 2 * HOUR);
     const [started_at, stopped_at] = [started, stopped].map((time) => new Date(time).toISOString());
-    reader = connectedSource();
-    events = await within(signal, readLog(env, source, { task_id: args.id, started_at, stopped_at }, signal));
+    reader = connectedSource(vars);
+    events = await within(signal, readLog(env, vars, source, { task_id: args.id, started_at, stopped_at }, signal));
   } catch (error) {
     // 오류 원문에는 계정 번호나 설정값이 들어 있을 수 있어 이름만 찍는다.
     const hint = stateOf(error) === "disconnected" ? "AWS 로그인이 없거나 풀렸습니다. SSO로 로그인한 뒤 다시 하세요." : "권한, 네트워크, 로그 그룹 설정을 확인하세요.";
@@ -104,7 +107,7 @@ async function main() {
   if (found?.ref) {
     const base = found.built ? "--commit으로 찾은 커밋" : "기본 브랜치의 최신 커밋. 실행한 코드와 줄 번호가 다를 수 있음";
     print("AI에 보내는 소스 (비밀 값은 ***)", `저장소: ${repo}\n기준: 커밋 ${found.ref} (${base})\n\n${sourceText(found)}`);
-  } else print("AI에 보내는 소스", repo ? `없음. ${repo}에서 이 로그의 코드를 찾지 못했습니다.` : "없음. 연결한 저장소가 없습니다.");
+  } else print("AI에 보내는 소스", repo ? `없음. ${repo}에서 이 로그의 코드를 찾지 못했습니다.` : "없음. 보는 저장소가 없습니다. CODE_REPO도 연결한 저장소도 없거나, 설정에서 코드 보기를 껐습니다.");
 
   const { choice } = readAi();
   if (!choice) return stop("AI를 고르지 않아 묻지 않았습니다. batchman의 설정에서 고르고 다시 하세요.");

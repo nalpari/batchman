@@ -4,8 +4,9 @@ import { type AiChoice, AIS, sameModel } from "./ai-models";
 import { type AiState, checkAi } from "./ai-programs";
 import { credentialsFor, forgetAws, silent, type Source, stateOf } from "./aws";
 import { diagnose, DiagnoseError, type Diagnosis } from "./diagnose";
+import type { Vars } from "./env-vars";
 import { batchEnv, type Env } from "./envs";
-import { connectedRepo, isConnected, openRepo } from "./repo";
+import { currentRepo, isConnected, openRepo } from "./repo";
 import { createSourceReader, type SourceRef } from "./source";
 import { trimLog } from "./trim-log";
 import { within } from "./within";
@@ -93,35 +94,35 @@ type Task = { task_id: string; lease: string; started_at: string; stopped_at: st
 type Result = Diagnosis & { source: SourceRef | null };
 type Reader = ReturnType<typeof createSourceReader>;
 
-/** 이 PC에 연결한 저장소를 읽는다. 연결하지 않았으면 null. 저장소는 하나라 어느 환경이든 기본 로그인으로 읽는다. `scripts/analyze-try.mjs`도 쓴다. */
-export function connectedSource(): Reader | null {
-  const repo = connectedRepo();
-  return repo && createSourceReader(repo, () => openRepo(repo), () => isConnected(repo));
+/** 팀 설정이나 이 PC에서 연결한 저장소를 읽는다. 없거나 코드 보기를 껐으면 null. `scripts/analyze-try.mjs`도 쓴다. */
+export function connectedSource(vars: Vars): Reader | null {
+  const repo = currentRepo(vars);
+  return repo && createSourceReader(repo, () => openRepo(repo, vars), () => isConnected(repo));
 }
 
 /** 실행 하나의 로그 전체. 못 찾으면 null. `scripts/analyze-try.mjs`도 쓴다. */
-export async function readLog(env: Env, source: Source, task: Pick<Task, "task_id" | "started_at" | "stopped_at">, signal: AbortSignal) {
+export async function readLog(env: Env, vars: Vars, source: Source, task: Pick<Task, "task_id" | "started_at" | "stopped_at">, signal: AbortSignal) {
   // 쓸 때만 SDK를 읽는다.
   const [{ createAws }, providers] = await Promise.all([
     import("../../collector/src/aws.ts"),
     import("@aws-sdk/credential-providers"),
   ]);
   const aws = createAws(
-    process.env.AWS_REGION!.trim(),
+    vars("AWS_REGION")!,
     { credentials: credentialsFor(source, providers), logger: silent },
     signal,
   );
   const [since, until] = [Date.parse(task.started_at) - MARGIN, Date.parse(task.stopped_at) + MARGIN];
-  return aws.runLog(batchEnv(env), task.task_id, new Date(since), new Date(until));
+  return aws.runLog(batchEnv(env, vars), task.task_id, new Date(since), new Date(until));
 }
 
-async function analyzeOne(env: Env, source: Source, reader: Reader | null, choice: AiChoice, task: Task, signal: AbortSignal, deadline: number) {
+async function analyzeOne(env: Env, vars: Vars, source: Source, reader: Reader | null, choice: AiChoice, task: Task, signal: AbortSignal, deadline: number) {
   let result: Result | { error: Reason };
   let step: Reason = "cancelled";
   try {
     signal.throwIfAborted(); // 맡는 사이에 멈췄다.
     step = "aws";
-    const events = await within(signal, readLog(env, source, task, signal));
+    const events = await within(signal, readLog(env, vars, source, task, signal));
     work().denied.delete(env.key);
     step = "failed";
     const log = trimLog(events ?? []);
@@ -186,7 +187,7 @@ async function checkSql(db: SupabaseClient) {
   return error;
 }
 
-async function analyzeAll(env: Env, source: Source, db: SupabaseClient, choice: AiChoice, signal: AbortSignal, deadline: number) {
+async function analyzeAll(env: Env, vars: Vars, source: Source, db: SupabaseClient, choice: AiChoice, signal: AbortSignal, deadline: number) {
   // 쓸 수 없는 AI로 실행을 맡지 않게 먼저 확인한다.
   const state = await checkAi(choice.ai, signal);
   if (state !== "ok") {
@@ -207,22 +208,22 @@ async function analyzeAll(env: Env, source: Source, db: SupabaseClient, choice: 
     const task: Task | null = start.data;
     if (!task) return;
 
-    if (!reader?.connected()) reader = connectedSource();
-    const result = await analyzeOne(env, source, reader, now.choice, task, signal, deadline);
+    if (!reader?.connected()) reader = connectedSource(vars);
+    const result = await analyzeOne(env, vars, source, reader, now.choice, task, signal, deadline);
     const reason = await finish(env, db, task, result);
     if (reason && STOP.includes(reason)) return;
   }
 }
 
-/** 실패한 실행의 원인을 뒤에서 분석한다. 기다리지 않는다. 자동 분석을 껐거나, AI를 고르지 않았거나 막혔거나, 로그를 읽을 수 없거나, 그 환경을 이미 하는 중이면 아무것도 하지 않는다. */
-export function startAnalyze(env: Env, source: Source, db: SupabaseClient) {
+/** 실패한 실행의 원인을 뒤에서 분석한다. 기다리지 않는다. `vars`는 수집할 때 읽은 설정이다. 자동 분석을 껐거나, AI를 고르지 않았거나 막혔거나, 로그를 읽을 수 없거나, 그 환경을 이미 하는 중이면 아무것도 하지 않는다. */
+export function startAnalyze(env: Env, vars: Vars, source: Source, db: SupabaseClient) {
   const { choice, auto } = readAi();
   const now = work();
   if (!choice || !auto || isRejected(choice) || now.jobs.has(env.key) || Date.now() < (now.denied.get(env.key) ?? 0)) return;
   const cancel = new AbortController();
   now.jobs.set(env.key, cancel);
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(ANALYZE_LIMIT)]);
-  void analyzeAll(env, source, db, choice, signal, Date.now() + ANALYZE_LIMIT)
+  void analyzeAll(env, vars, source, db, choice, signal, Date.now() + ANALYZE_LIMIT)
     .catch((error) => console.error("원인 분석 실패", error instanceof Error ? error.name : ""))
     .finally(() => {
       if (now.jobs.get(env.key) === cancel) now.jobs.delete(env.key);
@@ -234,13 +235,13 @@ export type RedoResult =
   | { ok: true }
   | { skipped: "running" | "missing" }
   | { skipped: "limit"; retryIn: number }
-  | { error: "busy" | "blocked" | "setup" | "key" | "aws" | "account" | "unreachable" | "ai" | "sql" | "closed" | "cancelled" | "failed" };
+  | { error: "busy" | "blocked" | "setup" | "unread" | "key" | "aws" | "account" | "unreachable" | "ai" | "sql" | "closed" | "cancelled" | "failed" };
 
 /**
  * 사람이 고른 실행 하나를 다시 분석한다. 맡을 때까지만 기다린다.
  * `prepare`는 AWS 연결을 확인하고 저장할 곳을 준비한다. 그사이 AWS 로그인이 바뀌면 시작하지 않는다.
  */
-export async function redoAnalyze(env: Env, source: Source, id: string, prepare: () => Promise<{ db: SupabaseClient } | { error: "aws" | "account" | "unreachable" | "failed" }>): Promise<RedoResult> {
+export async function redoAnalyze(env: Env, vars: Vars, source: Source, id: string, prepare: () => Promise<{ db: SupabaseClient } | { error: "key" | "aws" | "account" | "unreachable" | "failed" }>): Promise<RedoResult> {
   const { choice } = readAi();
   const now = work();
   if (!choice || isRejected(choice)) return { error: "blocked" };
@@ -280,7 +281,7 @@ export async function redoAnalyze(env: Env, source: Source, id: string, prepare:
       return { error: "cancelled" };
     }
     started = true;
-    void analyzeOne(env, source, connectedSource(), latest, data, signal, deadline)
+    void analyzeOne(env, vars, source, connectedSource(vars), latest, data, signal, deadline)
       .then((result) => finish(env, ready.db, data, result))
       .catch((error) => console.error("원인 분석 실패", error instanceof Error ? error.name : ""))
       .finally(release);

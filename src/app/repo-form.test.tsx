@@ -20,9 +20,10 @@ const elements = (node: ReactNode): Any[] =>
   Children.toArray(node).flatMap((child) => (isValidElement(child) ? [child as Any, ...elements((child as Any).props.children)] : []));
 const text = (node: ReactNode): string =>
   Children.toArray(node).map((child) => (isValidElement(child) ? text((child as Any).props.children) : String(child))).join("");
+let more: { team: string | null; code: boolean; problem?: "notfound" | "aws" };
 function draw(repo: Connected) {
   slots.next = 0;
-  return RepoForm({ repo });
+  return RepoForm({ repo, ...more });
 }
 const press = (repo: Connected, label: string) => elements(draw(repo)).find(({ type, props }) => type === "button" && text(props.children) === label)!.props.onClick!();
 /** 칸을 채워 보낸다. 보낸 뒤의 칸을 돌려준다. */
@@ -38,6 +39,7 @@ const sent = vi.fn<(url: string, init: { body: string }) => Promise<Response>>()
 const bodies = () => sent.mock.calls.map(([, { body }]) => JSON.parse(body));
 beforeEach(() => {
   slots.values = [];
+  more = { team: null, code: true };
   refresh.mockReset();
   sent.mockReset().mockImplementation(async () => Response.json({ ok: true }));
   vi.stubGlobal("fetch", sent);
@@ -93,4 +95,37 @@ test.each([
   answer(Response.json({ error: "denied" }));
   await done;
   expect([status(repo), locked()]).toEqual([before, false]);
+});
+
+const toggle = (repo: Connected) => elements(draw(repo)).find(({ props }) => props.role === "switch")!;
+test("팀 설정의 저장소를 저절로 참조하고, 다른 저장소를 연결하는 폼은 접어 둔다", () => {
+  more.team = "team-app";
+  const form = () => elements(draw(null)).find(({ type }) => type === "details")!;
+  expect(status(null)).toBe("참조 중: CodeCommit · team-app (팀 설정)");
+  expect([text(form()).startsWith("다른 저장소 쓰기"), (form().props as { open?: boolean }).open]).toEqual([true, false]);
+  // 이 PC에서 연결한 것을 먼저 쓴다.
+  slots.values = [];
+  expect(status(REPO)).toBe("참조 중: CodeCommit · sample-app");
+  more.team = null;
+  slots.values = [];
+  expect((form().props as { open?: boolean }).open).toBe(true);
+});
+
+test("코드 보기를 끄고 켜는 스위치는 누르면 저장하고 화면을 새로 받는다. 끄면 참조한다고 하지 않는다", async () => {
+  expect((toggle(REPO).props as Record<string, unknown>)["aria-checked"]).toBe(true);
+  toggle(REPO).props.onClick!();
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(bodies()).toEqual([{ action: "repo-code", id: "x", on: false }]);
+  more = { team: "team-app", code: false };
+  expect(status(REPO)).toBe("코드를 보지 않습니다. 로그만 AI에 보냅니다.");
+  toggle(REPO).props.onClick!();
+  await vi.waitFor(() => expect(bodies().at(-1)).toMatchObject({ on: true }));
+});
+
+test("보는 저장소를 읽지 못하면 이유를 보이고, 코드 보기를 껐으면 보이지 않는다", () => {
+  more = { team: "team-app", code: true, problem: "notfound" };
+  expect(text(draw(null))).toMatch(/지금은 로그만 보고 분석합니다\. 팀 설정\(CODE_REPO\)의 저장소를 찾지 못했습니다.*ARN으로/);
+  expect(text(draw(REPO))).not.toContain("ARN으로");
+  more.code = false;
+  expect(text(draw(null))).not.toContain("찾지 못했습니다");
 });

@@ -6,6 +6,7 @@ const { at } = vi.hoisted(() => ({ at: { local: true } }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), notFound: vi.fn(), useRouter: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => ({ name: "홍길동", email: "user@example.com" }) }));
 vi.mock("@/lib/local", () => ({ isLocalRequest: async () => at.local }));
+vi.mock("@/lib/team-env", () => ({ teamEnv: async () => ({ error: "unread" }) }));
 vi.mock("@/lib/analyses", () => ({ getFailure: async () => ({ analysis: { state: "waiting" }, redo: { running: false } }), isUnfinished: () => true }));
 vi.mock("@/lib/analyze", () => ({ aiSettings: () => ({ choice: null, auto: false, blocked: "login" }), analyzeProgress: () => ({ running: false, done: 0, at: 0 }) }));
 

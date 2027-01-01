@@ -40,12 +40,11 @@ type Props = { env: Env; collected: { at: Date | null; now: Date } | null };
 async function Ready({ env, collected }: Props) {
   const [status, setup] = await Promise.all([getAwsStatus(askRecently, env), missingSetup(env)]);
   if (!status) return null;
-  const { state, method, name, id, badAccount } = status;
-  const missing = state === "connected" || badAccount ? setup : null;
-  // 보고 있는 환경을 수집하지 못해도 다른 환경은 수집한다. 연결을 끊었으면 어느 환경도 하지 않는다.
+  const { state, method, name, id } = status;
+  const missing = state === "connected" || status.setup ? setup : null;
+  // 보고 있는 환경을 수집하지 못해도 다른 환경은 수집한다. 연결을 끊었으면 `canCollect()`가 모두 거짓이다.
   const ready =
-    (state === "connected" && !missing) ||
-    (name !== null && (await Promise.all(ENVS.map((one) => one !== env && canCollect(one)))).includes(true));
+    (state === "connected" && !missing) || (await Promise.all(ENVS.map((one) => one !== env && canCollect(one)))).includes(true);
   return (
     <Collect
       env={env.key}

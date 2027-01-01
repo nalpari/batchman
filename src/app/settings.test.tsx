@@ -87,7 +87,7 @@ beforeEach(() => {
   Object.assign(store, { section: null });
   Object.assign(dialog, { open: false });
   for (const mock of [refresh, dialog.showModal, opener.focus]) mock.mockClear();
-  props = { ai: { choice: null, auto: true, blocked: "nochoice" }, repo: null, envs: [{ name: "QD", missing: [] }, { name: "라이브", missing: ["BATCH_LIVE_CLUSTER"] }], version: "1.2.3" };
+  props = { ai: { choice: null, auto: true, blocked: "nochoice" }, repo: null, team: null, code: true, envProblem: null, envs: [{ name: "QD", missing: [] }, { name: "라이브", missing: ["BATCH_LIVE_CLUSTER"] }, { name: "코드 저장소", missing: [], note: "정하지 않음" }], version: "1.2.3" };
   states = { claude: "ok", gpt: "install", gemini: "login", grok: "unknown" };
   server = { choice: null, auto: true };
   results = [];
@@ -285,10 +285,33 @@ test("무엇을 보내는지와 구독 한도를 쓴다는 것을 늘 보인다"
   expect(shown()).not.toContain("준비 중");
 });
 
+test("코드 저장소를 볼 때만 그 저장소를 읽을 수 있는지 확인하고, 이유를 넘긴다", async () => {
+  props.team = "team-app";
+  const problem = () => elements(draw()).find(({ props }) => "team" in props)!.props.problem;
+  press("설정");
+  draw();
+  expect(bodies("repo-check")).toEqual([]);
+  const real = sent.getMockImplementation()!;
+  sent.mockImplementation(async (...all) => (all[1].body.includes("repo-check") ? Response.json({ error: "notfound" }) : real(...all)));
+  press("코드 저장소");
+  await vi.waitFor(() => expect(problem()).toBe("notfound"));
+  expect(bodies("repo-check")).toHaveLength(1);
+  // 끄면 묻지 않는다.
+  props.code = false;
+  draw();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(bodies("repo-check")).toHaveLength(1);
+});
+
 test("배치 설정은 빠진 항목의 이름만, 정보는 버전만 보인다", () => {
   press("설정");
   press("배치 설정");
-  expect(shown()).toMatch(/QD 준비됨.*라이브 빠진 항목 BATCH_LIVE_CLUSTER/);
+  expect(shown()).toMatch(/QD 준비됨.*라이브 빠진 항목 BATCH_LIVE_CLUSTER 코드 저장소 정하지 않음/);
+  props.envProblem = "unread";
+  expect(shown()).toContain("배치 설정을 읽지 못했습니다");
+  props.envProblem = "sql";
+  expect(shown()).toContain("supabase/migrations/20261231060000_env.sql");
+  expect(shown()).not.toMatch(/준비됨|빠진 항목/); // 비어 있는 것과 다르다.
   press("정보");
   expect(shown()).toContain("1.2.3");
   expect(shown()).not.toContain("업데이트");

@@ -5,7 +5,7 @@ import { startTransition, useEffect, useEffectEvent, useRef, useState } from "re
 import type { AwsStatus } from "@/lib/aws";
 import type { collectFailures, CollectResult } from "@/lib/collect";
 import { type Env, findEnv } from "@/lib/envs";
-import { ask } from "./aws-login";
+import { ask, ENV_SQL } from "./aws-login";
 import styles from "./aws-status.module.css";
 
 const MINUTE = 60_000;
@@ -27,8 +27,9 @@ const SKIPPED = {
 };
 const ERROR = {
   setup: "수집 설정이 필요합니다.",
+  unread: "배치 설정을 읽지 못해 수집하지 않았습니다. 잠시 뒤 다시 하세요.",
   closed: "이 환경은 앱에서 수집하도록 열려 있지 않습니다.",
-  key: "다른 AWS 계정이라 Key 로그인으로는 수집하지 못합니다.",
+  key: "로그인한 Key가 이 환경의 AWS 계정이 아니어서 수집하지 않았습니다. SSO로 로그인하세요.",
   account: "이 환경에 정한 AWS 계정이 아니어서 수집하지 않았습니다.",
   aws: "AWS 로그인이 풀려 수집하지 못했습니다.",
   unreachable: "AWS에 연결하지 못해 수집하지 못했습니다.",
@@ -86,7 +87,7 @@ type Props = {
   /** 화면에 보이는 AWS 로그인. 수집을 시작할 때 서버의 것과 같은지 확인한다. */
   login: Pick<AwsStatus, "method" | "name" | "id">;
   /** 수집하기 전에 할 일. `missingSetup()`의 값이다. */
-  missing: string[] | "sql" | "closed" | "unknown" | null;
+  missing: string[] | "env-sql" | "sql" | "closed" | "unknown" | null;
   /** 지금 수집할 수 있는 환경이 하나라도 있는지. */
   ready: boolean;
   /** 마지막 수집에서 실패한 환경. 화면을 새로 열어도 보이게 서버가 준다. */
@@ -243,10 +244,10 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
               <u>{missing === "unknown" ? "수집할 수 있는지 확인하지 못했습니다" : "수집 설정이 필요합니다"}</u>
             </summary>
             <div>
-              {missing === "sql" ? (
+              {missing === "sql" || missing === "env-sql" ? (
                 <>
                   <p>Supabase의 SQL Editor에서 이 파일을 실행한 뒤 새로고침하세요.</p>
-                  <code>supabase/migrations/20261224052000_app_collect.sql</code>
+                  <code>{missing === "sql" ? "supabase/migrations/20261224052000_app_collect.sql" : ENV_SQL}</code>
                 </>
               ) : missing === "unknown" ? (
                 <p>Supabase가 답하지 않았습니다. 잠시 뒤 저절로 다시 확인합니다.</p>
@@ -254,7 +255,7 @@ export function Collect({ env, state, login, missing, ready, failures, collectin
                 <p>이 환경은 앱에서 수집하도록 열려 있지 않습니다. 관리자에게 알려 주세요.</p>
               ) : (
                 <>
-                  <p>.env.local에 이 값을 넣거나 고치고 batchman을 다시 켜세요.</p>
+                  <p>Supabase의 배치 설정(env 표)에 이 값이 없거나 모양이 틀립니다. 관리자에게 알려 주세요.</p>
                   {missing.map((name) => (
                     <code key={name}>{name}</code>
                   ))}

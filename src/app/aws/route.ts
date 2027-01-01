@@ -1,10 +1,9 @@
 import { getAllowedUser } from "@/lib/auth";
 import { aiSettings, analyzeProgress, recheckAi, saveAi } from "@/lib/analyze";
-import { ssoProfiles } from "@/lib/aws-choice";
 import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "@/lib/aws-login";
 import { collectProgress, startCollect, startRedo } from "@/lib/collect";
 import { isLocalRequest } from "@/lib/local";
-import { connectRepo, disconnectRepo } from "@/lib/repo";
+import { checkRepo, connectRepo, disconnectRepo, setReadsCode } from "@/lib/repo";
 
 /** 브라우저는 POST에 언제나 Origin을 붙인다. 포트가 다른 같은 PC의 사이트도 막는다. */
 function isFromThisSite({ headers, url }: Request) {
@@ -21,10 +20,8 @@ export async function POST(request: Request) {
   }
   const body = await request.json().catch(() => null);
   switch (body?.action) {
-    case "profiles":
-      return Response.json({ profiles: await ssoProfiles() });
     case "sso":
-      return Response.json(await startSso(body.profile));
+      return Response.json(await startSso(body.env, body.profile));
     case "progress":
       return Response.json(ssoProgress());
     case "cancel":
@@ -45,6 +42,10 @@ export async function POST(request: Request) {
       return Response.json(await connectRepo(body.kind, body.address, body.token, body.id));
     case "repo-off":
       return Response.json(await disconnectRepo(body.id));
+    case "repo-check":
+      return Response.json(await checkRepo());
+    case "repo-code":
+      return Response.json(setReadsCode(body.on));
     case "redo":
       return Response.json(await startRedo(body.task, body.env));
     case "analyzed":

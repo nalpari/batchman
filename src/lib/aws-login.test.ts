@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fromSSO } from "@aws-sdk/credential-providers";
-import { readChoice, ssoProfiles, writeChoice } from "./aws-choice";
+import { profilesOf, readChoice, writeChoice } from "./aws-choice";
 import { credentialsFor, currentLogin } from "./aws";
-import { ENVS } from "./envs";
+import { varsOf } from "./env-vars";
 import { cancelSso, disconnect, forgetKey, leftKey, loginWithKey, ssoProgress, startSso } from "./aws-login";
 
+// 설정은 환경 변수로 흉내 낸다. 읽는 것은 `team-env.test.ts`가 본다.
+vi.mock("./team-env", () => ({ teamEnv: async () => fake.team ?? { vars: varsOf(process.env), left: new AbortController().signal } }));
 const { fake } = vi.hoisted(() => ({
   fake: {
     /** 가짜 `aws`가 할 일. null이면 `aws`가 없는 PC다. */
@@ -28,6 +30,8 @@ const { fake } = vi.hoisted(() => ({
     reads: 0,
     /** 키 저장소를 읽을 때 할 일. */
     onRead: () => {},
+    /** 설정을 읽지 못했을 때의 답. */
+    team: undefined as object | undefined,
   },
 }));
 vi.mock("node:child_process", async (original) => {
@@ -79,6 +83,8 @@ vi.mock("@napi-rs/keyring", () => ({
 
 const ID = "AKIAEXAMPLEEXAMPABCD";
 const SECRET = "example/secret+value";
+const ACCOUNT = "123456789012";
+const LIVE_ACCOUNT = "222222222222";
 const HANG = "setInterval(() => {}, 1000)";
 const CONFIG = `
 [default]
@@ -108,6 +114,10 @@ sso_role_name = Sample
 sso_session = missing
 sso_account_id = 123456789012
 sso_role_name = Sample
+[profile sample-live]
+sso_session = sample
+sso_account_id = 222222222222
+sso_role_name = Sample
 # [profile sample-comment]
 [sso-session sample]
 sso_start_url = https://sso.example.com/start
@@ -124,8 +134,9 @@ beforeEach(() => {
   vi.stubEnv("USERPROFILE", home);
   vi.stubEnv("AWS_CONFIG_FILE", undefined);
   vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", undefined);
-  vi.stubEnv("AWS_PROFILE", undefined);
-  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0, onRead: () => {} });
+  vi.stubEnv("BATCH_QA_ACCOUNT", ACCOUNT);
+  vi.stubEnv("BATCH_LIVE_ACCOUNT", LIVE_ACCOUNT);
+  Object.assign(fake, { script: "", spawned: [], timeout: undefined, saved: null, broken: [], keeps: false, failRename: [], renames: 0, failRead: [], reads: 0, onRead: () => {}, team: undefined });
   globalThis.batchmanAwsWork = undefined;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args));
@@ -144,13 +155,13 @@ function now() {
 }
 /** 화면이 지금 보이는 연결로 보낼 값. */
 function seen() {
-  const { method, name, id } = currentLogin();
-  return { method, name, id };
+  const choice = readChoice();
+  return { method: !choice || choice.method === "none" ? null : choice.method, name: choice?.method === "key" ? `****${choice.last4}` : "아무 이름", id: choice?.id };
 }
 /** 남은 키를 확인하고 지울 때 화면이 보낼 값. */
 const seenLeft = async () => ({ ...seen(), ...(await leftKey()) });
 const OLD_ID = "11111111-1111-4111-8111-111111111111";
-const pickSso = () => writeChoice({ id: OLD_ID, method: "sso", profile: "sample-sso" });
+const pickSso = () => writeChoice({ id: OLD_ID, method: "sso", profiles: ["sample-sso"] });
 const OLD = "AKIAEXAMPLEEXAMPOLD1";
 function pickKey(accessKeyId = OLD) {
   fake.saved = JSON.stringify({ id: OLD_ID, accessKeyId, secretAccessKey: "old" });
@@ -160,42 +171,72 @@ function pickKey(accessKeyId = OLD) {
 const KEY_OLD = [{ method: "key", last4: "OLD1" }, OLD];
 
 test("SSO로 로그인할 수 있는 프로필만 고른다", async () => {
-  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  expect(profilesOf(ACCOUNT)).toEqual(["sample-indented", "sample-sso", "sample-old"]);
   // 목록에 있는 이름은 SDK도 찾는다. 여기서는 로그인한 적이 없다는 답까지만 온다.
-  for (const profile of await ssoProfiles()) {
+  for (const profile of profilesOf(ACCOUNT)) {
     await expect(fromSSO({ profile, ignoreCache: true })()).rejects.toThrow(/session/i);
   }
   // config에 없는 프로필과 세션은 뺀다.
   const fields = "sso_start_url = https://sso.example.com/start\nsso_region = us-east-1\nsso_account_id = 123456789012\nsso_role_name = Sample\n";
   writeFileSync(join(home, ".aws", "credentials"), `[sample-credentials]\n${fields}`);
   writeFileSync(join(home, ".aws", "config"), `${CONFIG}[sso-session full]\n${fields}[services full]\n${fields}`);
-  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  expect(profilesOf(ACCOUNT)).toEqual(["sample-indented", "sample-sso", "sample-old"]);
   for (const profile of ["sample-credentials", "sso-session.full"]) {
-    expect(await startSso(profile)).toEqual({ error: "no-profile" });
+    expect(await startSso("qa", profile)).toEqual({ error: "no-profile" });
   }
   expect(fake.spawned).toEqual([]);
   await expect(fromSSO({ profile: "sample space", ignoreCache: true })()).rejects.toThrow("was not found");
   rmSync(join(home, ".aws", "config"));
-  expect(await ssoProfiles()).toEqual([]);
+  expect(profilesOf(ACCOUNT)).toEqual([]);
+});
+
+test("SDK가 읽는 것처럼 주석, 따옴표, 들여 쓴 하위 항목, 나뉜 섹션을 읽는다", async () => {
+  const more = `
+[profile sample-nested]
+s3 =
+  sso_account_id = 999999999999
+  max_concurrent_requests = 5
+sso_session = sample
+sso_account_id = ${ACCOUNT} # 주석
+sso_role_name=Sample
+[profile sample-split]
+sso_session = sample
+[profile 'sample-split']
+sso_account_id = ${ACCOUNT}
+sso_role_name = Sample
+[profile sample-url]
+sso_start_url = https://sso.example.com/start#/
+sso_region = us-east-1
+sso_account_id = ${ACCOUNT}
+sso_role_name = Sample
+`;
+  writeFileSync(join(home, ".aws", "config"), (CONFIG + more).replaceAll("\n", "\r\n"));
+  expect(profilesOf(ACCOUNT)).toEqual(["sample-indented", "sample-sso", "sample-old", "sample-nested", "sample-split", "sample-url"]);
+  // SDK도 같은 계정으로 읽는다.
+  const { loadSharedConfigFiles } = await import("@smithy/core/config");
+  const { configFile } = await loadSharedConfigFiles({ ignoreCache: true, configFilepath: join(home, ".aws", "config") });
+  const sdk = Object.entries(configFile).filter(([, one]) => one.sso_account_id === ACCOUNT && one.sso_role_name).map(([name]) => name);
+  expect(sdk).toEqual(expect.arrayContaining(profilesOf(ACCOUNT)));
+  expect(profilesOf("999999999999")).toEqual([]);
 });
 
 test("SSO 로그인이 끝나면 고른 프로필을 기억하고 저장한 키를 지운다", async () => {
   pickKey();
-  expect(await startSso("sample-sso")).toEqual({ pending: true });
+  expect(await startSso("qa", "sample-sso")).toEqual({ pending: true });
   expect(now()).toEqual(KEY_OLD);
   await finished();
   expect(ssoProgress()).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"] }, null]);
   const [{ command, args, options }] = fake.spawned;
   expect([command, ...args]).toEqual(["aws", "sso", "login", "--profile", "sample-sso"]);
   expect(options).toMatchObject({ stdio: "ignore", timeout: 300_000 });
   expect(options.shell).toBeUndefined();
 });
 
-test.each(["sample-keys", "sample-sso & calc", "SAMPLE-SSO", "--debug", "", undefined, ["sample-sso"]])(
+test.each(["sample-keys", "sample-sso & calc", "SAMPLE-SSO", "--debug", "", null, "sample-live", ["sample-sso"]])(
   "목록에 없는 프로필 %j로는 아무것도 실행하지 않는다",
   async (profile) => {
-    expect(await startSso(profile)).toEqual({ error: "no-profile" });
+    expect(await startSso("qa", profile)).toEqual({ error: "no-profile" });
     expect(fake.spawned).toEqual([]);
   },
 );
@@ -204,7 +245,7 @@ test("로그인하는 중에는 다른 동작을 받지 않고, 그만두면 프
   fake.script = HANG;
   const listeners = process.listenerCount("exit");
   // 동시에 눌러도 하나만 띄운다.
-  const both = await Promise.all([startSso("sample-sso"), startSso("sample-sso")]);
+  const both = await Promise.all([startSso("qa", "sample-sso"), startSso("qa", "sample-sso")]);
   expect(both).toEqual(expect.arrayContaining([{ pending: true }, { error: "busy" }]));
   expect(await disconnect(seen())).toEqual({ error: "busy" });
   expect(await loginWithKey(ID, SECRET, "qa", async () => "connected")).toEqual({ error: "busy" });
@@ -225,7 +266,7 @@ test.each([
 ])("SSO 로그인 실패는 분류한 이름만 남긴다: %s", async (_, script, timeout, error) => {
   Object.assign(fake, { script, timeout });
   pickKey();
-  await startSso("sample-sso");
+  await startSso("qa", "sample-sso");
   await finished();
   expect(ssoProgress()).toEqual({ error });
   expect(now()).toEqual(KEY_OLD);
@@ -298,7 +339,7 @@ test.each([
   { method: "key", name: "****ABCD", id: OLD_ID },
   { method: "key", name: "****OLD1", id: OLD_ID.replaceAll("1", "2") },
   { method: "key", name: "****OLD1" },
-  { method: null, name: "기본" },
+  { method: null, name: "sample-sso" },
   {},
 ])("확인한 연결 %j이 지금 연결이 아니면 끊지 않는다", async (other) => {
   pickKey();
@@ -325,7 +366,7 @@ test("확인하는 사이 같은 프로필로 다시 로그인했으면 끊지 �
 });
 
 async function loginWithSso() {
-  await startSso("sample-sso");
+  await startSso("qa", "sample-sso");
   await finished();
   return ssoProgress();
 }
@@ -357,7 +398,7 @@ test("키를 바꾸다 되돌리지도 못하면 저장된 키와 다른 끝 4�
   Object.assign(fake, { broken: [], failRename: [] });
   expect(await disconnect(seen())).toEqual({ error: "changed" });
   expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
-  expect(currentLogin().source).toBeUndefined();
+  expect(currentLogin(ACCOUNT).source).toBeUndefined();
   expect(await leftKey()).toMatchObject({ last4: "OLD1" });
   expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
   expect(now()).toEqual([{ method: "none" }, null]);
@@ -369,7 +410,7 @@ test("키를 바꾸다 멈춘 뒤 SSO로 바꾸면 확인받지 않은 키를 �
   await loginWithNewKey();
   Object.assign(fake, { broken: [], failRename: [] });
   expect(await loginWithSso()).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"], keyLeft: true }, OLD]);
 });
 
 test("저장된 키를 알아볼 수 없으면 바로 지우지 않고 남은 키로 다시 확인받는다", async () => {
@@ -401,15 +442,15 @@ test("남은 키는 사용자가 지울 때까지 기억하고, 지우면 지금
   pickKey();
   Object.assign(fake, { broken: ["delete"], failRename: [2] });
   expect(await loginWithSso()).toEqual({ error: "failed" });
-  const LEFT = [{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD];
+  const LEFT = [{ method: "sso", profiles: ["sample-sso"], keyLeft: true }, OLD];
   expect(now()).toEqual(LEFT);
-  expect(currentLogin().keyLeft).toBe(true);
+  expect(currentLogin(ACCOUNT).keyLeft).toBe(true);
   fake.failRename = [];
   expect(await forgetKey(await seenLeft())).toEqual({ error: "key-left" });
   expect(now()).toEqual(LEFT);
   fake.broken = [];
   expect(await forgetKey(await seenLeft())).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"] }, null]);
 });
 
 test("저장소가 던지지 않고 거짓만 돌려줘도 키가 남아 있으면 지우지 못한 것으로 본다", async () => {
@@ -434,7 +475,7 @@ test("선택 파일이 없고 키 저장소가 고장 나도 SSO로 로그인하
   rmSync(join(home, ".batchman"), { recursive: true });
   fake.broken = ["read", "save", "delete"];
   expect(await loginWithSso()).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"], keyLeft: true }, OLD]);
   expect(await disconnect(seen())).toEqual({ ok: true });
   expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
   fake.broken = [];
@@ -444,7 +485,7 @@ test("선택 파일이 없고 키 저장소가 고장 나도 SSO로 로그인하
 
 test("키를 쓴 적이 없고 저장소가 멀쩡하면 남은 키가 있다고 하지 않는다", async () => {
   expect(await loginWithSso()).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"] }, null]);
 });
 
 test("남은 키를 확인하는 사이 새 키로 로그인했으면 새 키를 지우지 않는다", async () => {
@@ -458,9 +499,9 @@ test("남은 키를 확인하는 사이 새 키로 로그인했으면 새 키를
 test("선택 파일이 깨졌으면 키가 남았을 수 있다고 본다", async () => {
   pickKey();
   writeFileSync(join(home, ".batchman", "aws-login.json"), "{");
-  expect(currentLogin().keyLeft).toBe(true);
+  expect(currentLogin(ACCOUNT).keyLeft).toBe(true);
   expect(await loginWithSso()).toEqual({ ok: true });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"], keyLeft: true }, OLD]);
 });
 
 /** 선택 파일이 사라진 뒤 SSO로 로그인해 전에 쓰던 키가 남은 상태. */
@@ -470,7 +511,7 @@ async function leaveOldKey() {
   expect(await loginWithSso()).toEqual({ ok: true });
   expect(now()).toEqual(SSO_LEFT);
 }
-const SSO_LEFT = [{ method: "sso", profile: "sample-sso", keyLeft: true }, OLD];
+const SSO_LEFT = [{ method: "sso", profiles: ["sample-sso"], keyLeft: true }, OLD];
 
 test.each([[[1]], [[2]], [[1, 2]]])("선택 파일을 %j번째에 읽지 못해도 지금 연결을 잃지 않는다", async (failRead) => {
   await leaveOldKey();
@@ -484,7 +525,7 @@ test.each([[[1]], [[2]], [[1, 2]]])("선택 파일을 %j번째에 읽지 못해�
     expect(now()).toEqual(SSO_LEFT);
   } else {
     expect(result).toEqual({ ok: true });
-    expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, null]);
+    expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"] }, null]);
   }
 });
 
@@ -517,7 +558,7 @@ test("남은 키가 없다고 적힌 연결에서는 키를 지우지 않는다"
   await leaveOldKey();
   pickSso();
   expect(await forgetKey(await seenLeft())).toEqual({ error: "changed" });
-  expect(now()).toEqual([{ method: "sso", profile: "sample-sso" }, OLD]);
+  expect(now()).toEqual([{ method: "sso", profiles: ["sample-sso"] }, OLD]);
 });
 
 test("id가 같아도 끝 4자리가 화면과 다르면 지우지 않는다", async () => {
@@ -541,7 +582,7 @@ test("이미 끊은 키는 새 키를 저장하다 실패해도 다시 선택되
   Object.assign(fake, { broken: [], failRename: [] });
   expect(await disconnect(seen())).toEqual({ error: "changed" });
   expect(now()).toEqual([{ method: "none", keyLeft: true }, OLD]);
-  expect(currentLogin().source).toBeUndefined();
+  expect(currentLogin(ACCOUNT).source).toBeUndefined();
 });
 
 test.each([
@@ -552,7 +593,7 @@ test.each([
 ])("저장소 항목의 모양이 틀리면 쓰지 않고, 그 값을 선택 파일에 옮기지 않는다: %s", async (_, item) => {
   pickKey();
   fake.saved = JSON.stringify(item);
-  await expect((currentLogin().source as () => Promise<unknown>)()).rejects.toMatchObject({
+  await expect((currentLogin(ACCOUNT).source as () => Promise<unknown>)()).rejects.toMatchObject({
     name: "CredentialsProviderError",
   });
   expect(await leftKey()).toEqual({ tag: expect.stringMatching(/^[\da-f]{64}$/), last4: undefined });
@@ -568,61 +609,70 @@ test("남은 키를 물을 때 비밀 키나 전체 ID를 돌려주지 않는다
   expect(await leftKey()).toEqual({ error: "key-left" });
 });
 
-test("환경에 따로 둔 프로필로 로그인해도 전에 고른 프로필은 그대로 둔다", async () => {
-  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
-  writeChoice({ id: "11111111-1111-4111-8111-111111111111", method: "sso", profile: "sample-sso" });
-  expect(await startSso("sample-old")).toEqual({ pending: true });
+test("맞는 프로필이 하나면 고르게 하지 않고, 여러 개면 한 번 고르게 하고 기억한다", async () => {
+  expect(await startSso("live", undefined)).toEqual({ pending: true });
   await finished();
-  expect(fake.spawned.at(-1)?.args).toEqual(["sso", "login", "--profile", "sample-old"]);
-  expect(readChoice()).toMatchObject({ method: "sso", profile: "sample-sso" });
-  expect(readChoice()?.id).not.toBe("11111111-1111-4111-8111-111111111111");
-  // 고른 것이 없었으면 다른 환경은 AWS_PROFILE을 쓴다.
-  writeChoice(null);
-  await startSso("sample-old");
+  expect(fake.spawned.at(-1)?.args).toEqual(["sso", "login", "--profile", "sample-live"]);
+
+  expect(await startSso("qa", undefined)).toEqual({ choose: ["sample-indented", "sample-sso", "sample-old"] });
+  expect(fake.spawned).toHaveLength(1);
+  await startSso("qa", "sample-old");
   await finished();
-  expect(currentLogin()).toMatchObject({ method: null, name: "기본", source: undefined });
+  await startSso("qa", undefined);
+  await finished();
+  expect(fake.spawned.map(({ args }) => args.at(-1))).toEqual(["sample-live", "sample-old", "sample-old"]);
+  // 계정마다 하나씩 기억하고, 계정 번호는 적지 않는다.
+  expect(readChoice()).toMatchObject({ method: "sso", profiles: ["sample-live", "sample-old"] });
+  const { id, ...written } = JSON.parse(readFileSync(join(home, ".batchman", "aws-login.json"), "utf8"));
+  expect([typeof id, JSON.stringify(written)]).toEqual(["string", expect.not.stringMatching(/\d{12}/)]);
+  await startSso("qa", "sample-sso");
+  await finished();
+  expect(readChoice()).toMatchObject({ profiles: ["sample-live", "sample-sso"] });
+  // 끊으면 고른 것도 잊는다.
+  await disconnect(seen());
+  expect(await startSso("qa", undefined)).toHaveProperty("choose");
 });
 
-test("라이브 프로필로 로그인한 뒤 그 설정을 지우거나 이름을 바꿔도 다른 환경과 저장소는 라이브 계정을 읽지 않는다", async () => {
-  vi.stubEnv("AWS_PROFILE", "sample-base");
-  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
-  await startSso("sample-old");
+test("라이브로 로그인해도 다른 계정에는 그 프로필을 쓰지 않는다", async () => {
+  await startSso("live", undefined);
   await finished();
-  expect(readFileSync(join(home, ".batchman", "aws-login.json"), "utf8")).not.toContain("sample-old");
-  const [, QA, LIVE] = ENVS;
-  expect(currentLogin(undefined, LIVE)).toMatchObject({ name: "sample-old", source: { sso: "sample-old" } });
-  for (const renamed of [undefined, "sample-sso"]) {
-    vi.stubEnv("BATCH_LIVE_PROFILE", renamed);
-    for (const env of [undefined, QA]) expect(currentLogin(undefined, env)).toMatchObject({ name: "sample-base", source: "sample-base" });
-  }
-  // 이어서 다른 전용 프로필로 다시 로그인해도 같다.
-  await startSso("sample-sso");
-  await finished();
-  vi.stubEnv("BATCH_LIVE_PROFILE", undefined);
-  expect(currentLogin().source).toBe("sample-base");
+  expect(currentLogin(LIVE_ACCOUNT).source).toEqual({ sso: "sample-live" });
+  expect(currentLogin(ACCOUNT)).toMatchObject({ name: null, profiles: "many" });
+  for (const account of [ACCOUNT, "333333333333"]) expect(currentLogin(account).source).toBeUndefined();
 });
 
-test("프로필을 따로 둔 환경에서는 Key 로그인을 받지 않는다", async () => {
-  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
+test.each([
+  ["읽지 못함", () => void (fake.team = { error: "unread" })],
+  ["계정 번호가 없음", () => void vi.stubEnv("BATCH_QA_ACCOUNT", "1234")],
+])("배치 설정을 %s: 로그인을 시작하지도, 키를 AWS에 묻거나 저장하지도 않는다", async (_, breakIt) => {
+  breakIt();
   const check = vi.fn(async () => "connected" as const);
-  for (const env of ["live", undefined, "prd"]) expect(await loginWithKey(ID, SECRET, env, check)).toEqual({ error: "sso-only" });
-  expect([check.mock.calls, fake.saved, readChoice()]).toEqual([[], null, null]);
-  expect(await loginWithKey(ID, SECRET, "qa", check)).toEqual({ ok: true });
+  expect(await startSso("qa", "sample-sso")).toEqual({ error: "setup" });
+  expect(await loginWithKey(ID, SECRET, "qa", check)).toEqual({ error: "setup" });
+  expect([fake.spawned, check.mock.calls, fake.saved, readChoice()]).toEqual([[], [], null, null]);
+});
+
+test("맞는 프로필이 없으면 다른 계정의 것으로 로그인하지 않는다. SSO 프로필도 AWS CLI도 없는 PC에서 Key 로그인은 된다", async () => {
+  vi.stubEnv("BATCH_QA_ACCOUNT", "333333333333");
+  expect(await startSso("qa", undefined)).toEqual({ error: "no-profile" });
+  rmSync(join(home, ".aws"), { recursive: true });
+  fake.script = null;
+  expect(await startSso("live", undefined)).toEqual({ error: "no-profile" });
+  expect(await loginWithKey(ID, SECRET, "qa", async () => "connected")).toEqual({ ok: true });
+  expect(fake.spawned).toEqual([]);
+});
+
+test("Key는 보고 있는 환경의 계정으로 확인한다. 라이브도 그 계정의 키면 받는다", async () => {
+  const check = vi.fn<NonNullable<Parameters<typeof loginWithKey>[3]>>(async () => "connected");
+  expect(await loginWithKey(ID, SECRET, "live", check)).toEqual({ ok: true });
+  expect(check.mock.calls[0][1]).toMatchObject({ account: LIVE_ACCOUNT });
+  for (const env of [undefined, "prd"]) expect(await loginWithKey(ID, SECRET, env, check)).toEqual({ error: "setup" });
+  expect(check).toHaveBeenCalledOnce();
 });
 
 test("그 환경에 정한 계정의 키가 아니면 저장하지 않는다", async () => {
   expect(await loginWithKey(ID, SECRET, "qa", async () => "mismatch")).toEqual({ error: "account" });
   expect([fake.saved, readChoice()]).toEqual([null, null]);
-});
-
-test("라이브 프로필이 AWS_PROFILE과 같아도 라이브에는 Key를 받지 않고, 그 프로필을 다른 환경이 쓰는 선택으로 적지 않는다", async () => {
-  vi.stubEnv("AWS_PROFILE", "sample-old");
-  vi.stubEnv("BATCH_LIVE_PROFILE", "sample-old");
-  expect(await loginWithKey(ID, SECRET, "live", async () => "connected")).toEqual({ error: "sso-only" });
-  pickSso();
-  await startSso("sample-old");
-  await finished();
-  expect(readChoice()).toMatchObject({ method: "sso", profile: "sample-sso" });
 });
 
 test("SSO 로그인의 결과는 다음 로그인을 받기 전에 남긴다", async () => {
@@ -655,9 +705,9 @@ test.each(["~/custom/config", undefined])("AWS_CONFIG_FILE이 %s일 때 새로 �
   const file = path ? join(home, "custom", "config") : join(home, ".aws", "config");
   mkdirSync(join(home, "custom"));
   writeFileSync(file, "");
-  expect(await ssoProfiles()).toEqual([]);
+  expect(profilesOf(ACCOUNT)).toEqual([]);
   writeFileSync(file, CONFIG);
-  expect(await ssoProfiles()).toEqual(["sample-indented", "sample-sso", "sample-old"]);
+  expect(profilesOf(ACCOUNT)).toEqual(["sample-indented", "sample-sso", "sample-old"]);
   // 세션을 찾았으면 로그인한 적이 없다는 답이 온다.
   const credentials = credentialsFor({ sso: "sample-sso" }, await import("@aws-sdk/credential-providers"));
   await expect((credentials as () => Promise<unknown>)()).rejects.toThrow(/SSO session|sso login|expired|token/i);

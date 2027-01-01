@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 
 /**
  * 이 앱을 연 사람의 AWS 로그인을 쓰는 기능의 가드. 두 가지가 모두 맞아야 열린다.
- * 1. `BATCHMAN_LOCAL=1`. 기본은 꺼짐이라 배포한 서버에서는 켜지지 않는다.
+ * 1. 개발 서버(`next dev`)이거나 `BATCHMAN_LOCAL=1`이다. 배포용 실행에서는 기본이 꺼짐이다.
  * 2. 요청이 이 PC에서 바로 왔다. `next dev`는 같은 네트워크의 다른 PC에서도 열린다.
  */
 
@@ -35,7 +35,7 @@ export function isDirectFromThisPc({ socket, headers }: IncomingMessage) {
  * 표시는 서버를 켤 때마다 새로 만드는 값이라 흉내 낼 수 없다.
  */
 export function markLocalRequests() {
-  if (process.env.BATCHMAN_LOCAL !== "1" || globalThis.batchmanLocalToken) return;
+  if ((process.env.NODE_ENV !== "development" && process.env.BATCHMAN_LOCAL !== "1") || globalThis.batchmanLocalToken) return;
   const token = (globalThis.batchmanLocalToken = randomUUID());
 
   subscribe("http.server.request.start", (message) => {

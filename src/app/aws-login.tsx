@@ -25,12 +25,12 @@ const DOING = new Map([
 const ERROR = {
   busy: "다른 AWS 로그인을 처리하는 중입니다. 잠시 뒤 다시 시도하세요.",
   "no-cli": "이 PC에 AWS CLI가 없습니다. 설치하고 batchman을 다시 켠 뒤 시도하세요.",
-  "no-profile": "고른 프로필이 이 PC에 없습니다. 창을 다시 열어 고르세요.",
+  "no-profile": "로그인할 SSO 프로필이 이 PC에 없습니다.",
   timeout: "5분 안에 로그인하지 않아 멈췄습니다. 다시 시도하세요.",
   cancelled: "로그인을 그만뒀습니다.",
   refused: "AWS가 이 키를 받아들이지 않았습니다. 두 값을 확인하세요. ASIA로 시작하는 임시 키는 쓸 수 없습니다.",
-  "sso-only": "이 환경은 AWS 프로필을 따로 쓰므로 Key를 받지 않습니다. SSO로 로그인하세요.",
-  account: "이 환경에 정한 AWS 계정의 키인지 확인되지 않아 저장하지 않았습니다.",
+  setup: "배치 설정에서 이 환경의 AWS 계정을 확인하지 못했습니다. 새로고침한 뒤 다시 하세요.",
+  account: "이 환경의 AWS 계정의 키가 아니어서 저장하지 않았습니다.",
   unreachable: "AWS에 물어보지 못해 키를 저장하지 않았습니다. 네트워크를 확인하고 다시 시도하세요.",
   changed: "그사이 연결이 바뀌어 끊지 않았습니다. 지금 연결을 확인하고 다시 누르세요.",
   "key-left": "저장한 키를 지우지 못해 그대로 뒀습니다. 이 PC의 자격 증명 저장소를 확인하고 다시 시도하세요.",
@@ -56,14 +56,17 @@ export async function ask<T = AwsLoginResult>(body: object): Promise<T | { error
   }
 }
 
+/** 배치 설정의 표를 만드는 파일. */
+export const ENV_SQL = "supabase/migrations/20261231060000_env.sql";
+
 type View = "choose" | "sso" | "key" | "forget" | "waiting";
 
-export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, ssoOnly, badAccount, pending }: AwsStatus & { env: Env["key"]; pending: boolean }) {
+export function AwsLogin({ env, state, method, name, id, keyLeft, profiles, setup, pending }: AwsStatus & { env: Env["key"]; pending: boolean }) {
   const router = useRouter();
   const [refreshing, startRefresh] = useTransition();
   const [open, setOpen] = useState(pending);
   const [view, setView] = useState<View>(pending ? "waiting" : "choose");
-  const [profiles, setProfiles] = useState<string[]>([]);
+  const [choices, setChoices] = useState<string[]>([]);
   const [left, setLeft] = useState<{ tag: string | null; last4?: string }>();
   const [error, setError] = useState<Failure["error"]>();
   const [sending, setSending] = useState(false);
@@ -79,6 +82,10 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
   /** 끝났으면 상태를 새로 확인하고, 실패했으면 이유를 보인다. */
   function settle(result: AwsLoginResult | Failure, back: View) {
     if ("pending" in result) return show("waiting");
+    if ("choose" in result) {
+      setChoices(result.choose);
+      return show("sso");
+    }
     const error = "error" in result ? result.error : undefined;
     setError(error);
     setView(error && error !== "changed" ? back : "choose");
@@ -94,16 +101,6 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
     const result = await ask(body);
     setSending(false);
     settle(result, back);
-  }
-
-  async function openSso() {
-    setAction("profiles");
-    setSending(true);
-    const result = await ask<{ profiles: string[] }>({ action: "profiles" });
-    setSending(false);
-    if ("error" in result) return setError(result.error);
-    setProfiles(result.profiles);
-    show("sso");
   }
 
   /** 무엇을 지우는지 확인받도록 저장소에 남은 키를 먼저 물어본다. */
@@ -144,7 +141,7 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
   }, [view]);
 
   const connected = state === "connected";
-  const label = method ? `${method === "sso" ? "SSO" : "Key"} · ${name}` : name;
+  const label = method && name ? `${method === "sso" ? "SSO" : "Key"} · ${name}` : name;
   /** 지금 연결이 아니라 전에 저장한 키를 지우는 화면. */
   const leftover = view === "forget" && method !== "key";
   const back = (
@@ -158,9 +155,9 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
       {/* 하는 중에는 접거나 펴지 못하게 한다. 키보드로 눌러도 click이 온다. SSO 창을 기다릴 때는 오래 걸릴 수 있어 막지 않는다. */}
       <summary className={styles.status} aria-disabled={busy} aria-busy={busy || view === "waiting"} onClick={(event) => busy && event.preventDefault()}>
         <i className={connected ? styles.on : styles.off} aria-hidden="true" />
-        {doing ? <Busy>{doing}</Busy> : badAccount ? "AWS 계정 설정 오류" : LABEL[state]}{" "}
+        {doing ? <Busy>{doing}</Busy> : LABEL[state]}{" "}
         {connected && !doing && <span className={styles.profile}>({label})</span>}{" "}
-        {(!doing || !busy) && <u>{doing ? "보기" : connected ? "연결 끊기" : "로그인"}</u>}
+        {(!doing || !busy) && <u>{doing ? "보기" : connected ? "연결 끊기" : setup ? "보기" : "로그인"}</u>}
       </summary>
       <div aria-live="off">
         {view === "waiting" ? (
@@ -196,40 +193,29 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
             </div>
           </>
         ) : view === "sso" ? (
-          profiles.length ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send({ action: "sso", profile: event.currentTarget.querySelector("select")?.value }, "sso");
-              }}
-            >
-              <label>
-                SSO 프로필
-                <select defaultValue={name && profiles.includes(name) ? name : profiles[0]} disabled={busy} autoFocus>
-                  {profiles.map((profile) => (
-                    <option key={profile}>{profile}</option>
-                  ))}
-                </select>
-              </label>
-              <p>로그인을 누르면 브라우저에 AWS 로그인 창이 뜹니다.</p>
-              <div className={styles.actions}>
-                <button className="btn" type="submit" disabled={busy}>
-                  {busy ? <Busy>로그인 중</Busy> : "로그인"}
-                </button>
-                {back}
-              </div>
-            </form>
-          ) : (
-            <>
-              <p>이 PC에 SSO 프로필이 없습니다.</p>
-              <p>
-                AWS CLI를 설치하고 터미널에서 이 명령으로 프로필을 만든 뒤 다시 여세요.
-                <code>aws configure sso</code>
-              </p>
-              <div className={styles.actions}>{back}</div>
-            </>
-          )
-        ) : view === "key" && !ssoOnly ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send({ action: "sso", env, profile: event.currentTarget.querySelector("select")?.value }, "sso");
+            }}
+          >
+            <label>
+              SSO 프로필
+              <select disabled={busy} autoFocus>
+                {choices.map((profile) => (
+                  <option key={profile}>{profile}</option>
+                ))}
+              </select>
+            </label>
+            <p>이 환경의 AWS 계정에 맞는 프로필이 여러 개입니다. 고른 것은 이 PC에 기억합니다.</p>
+            <div className={styles.actions}>
+              <button className="btn" type="submit" disabled={busy}>
+                {busy ? <Busy>로그인 중</Busy> : "로그인"}
+              </button>
+              {back}
+            </div>
+          </form>
+        ) : view === "key" ? (
           <form onSubmit={submitKey} autoComplete="off">
             {/* name을 붙이지 않는다. 스크립트 없이 제출되어도 키가 주소에 실리지 않는다. */}
             <label>
@@ -250,38 +236,51 @@ export function AwsLogin({ env, state, method, name, id, keyLeft, otherAccount, 
           </form>
         ) : (
           <>
-            {state === "failed" ? (
-              <p>AWS에 물어보지 못해 연결됐는지 알 수 없습니다. 네트워크를 확인하고 새로고침하세요.</p>
-            ) : badAccount ? (
-              <p>.env.local의 BATCH_{env.toUpperCase()}_ACCOUNT 값이 12자리 숫자가 아닙니다. 고치고 batchman을 다시 켜세요.</p>
-            ) : state === "mismatch" ? (
-              <p>연결한 AWS 계정이 이 환경에 정한 계정(BATCH_{env.toUpperCase()}_ACCOUNT)과 다릅니다. 프로필을 확인하거나 맞는 계정으로 로그인하세요.</p>
-            ) : (
+            {setup === "unread" ? (
+              <p>배치 설정을 읽지 못해 AWS 계정을 확인하지 않았습니다. 네트워크를 확인하고 새로고침하세요.</p>
+            ) : setup === "sql" ? (
               <p>
-                {otherAccount
-                  ? "이 환경은 다른 AWS 계정이라 저장한 Key로는 볼 수 없습니다. SSO로 로그인하세요."
-                  : ssoOnly
-                    ? "이 환경은 AWS 프로필을 따로 쓰므로 SSO로만 로그인합니다."
-                    : "AWS에 로그인할 방법을 고르세요."}
+                배치 설정의 표가 아직 없습니다. 관리자가 Supabase의 SQL Editor에서 이 파일을 실행해야 합니다.
+                <code>{ENV_SQL}</code>
               </p>
+            ) : setup === "account" ? (
+              <p>
+                배치 설정에 이 환경의 AWS 계정 번호가 없거나 모양이 틀립니다. 관리자에게 알려 주세요.
+                <code>{`BATCH_${env.toUpperCase()}_ACCOUNT`}</code>
+              </p>
+            ) : state === "failed" ? (
+              <p>AWS에 물어보지 못해 연결됐는지 알 수 없습니다. 네트워크를 확인하고 새로고침하세요.</p>
+            ) : state === "mismatch" ? (
+              <p>{method === "key" ? "저장한 Key는 이 환경의 AWS 계정이 아니어서 쓰지 않습니다. SSO로 로그인하세요." : "연결한 AWS 계정이 이 환경의 계정과 다릅니다. PC의 프로필을 확인하고 다시 로그인하세요."}</p>
+            ) : profiles === "none" ? (
+              <p>
+                이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다. AWS CLI를 설치하고 터미널에서 이 명령으로 그 계정의 프로필을 만들거나, Key로 로그인하세요.
+                <code>aws configure sso</code>
+              </p>
+            ) : (
+              <p>AWS에 로그인할 방법을 고르세요.</p>
             )}
             {label && <p>지금 설정: {label}</p>}
-            <div className={styles.actions}>
-              <button className="btn" type="button" disabled={busy} onClick={openSso}>
-                SSO 로그인
-              </button>
-              {!ssoOnly && (
-                <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
-                  Key 로그인
-                </button>
-              )}
-              {/* 통하지 않게 된 키도 지울 수 있어야 한다. */}
-              {method === "key" && (
-                <button className="btn line" type="button" disabled={busy} onClick={() => show("forget")}>
-                  저장한 키 지우기
-                </button>
-              )}
-            </div>
+            {(!setup || method === "key") && (
+              <div className={styles.actions}>
+                {!setup && (
+                  <>
+                    <button className="btn" type="button" disabled={busy} onClick={() => send({ action: "sso", env }, "choose")}>
+                      SSO 로그인
+                    </button>
+                    <button className="btn" type="button" disabled={busy} onClick={() => show("key")}>
+                      Key 로그인
+                    </button>
+                  </>
+                )}
+                {/* 통하지 않게 된 키도 지울 수 있어야 한다. */}
+                {method === "key" && (
+                  <button className="btn line" type="button" disabled={busy} onClick={() => show("forget")}>
+                    저장한 키 지우기
+                  </button>
+                )}
+              </div>
+            )}
           </>
         )}
         {keyLeft && view === "choose" && (

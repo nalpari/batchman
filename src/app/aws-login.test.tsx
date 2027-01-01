@@ -74,10 +74,10 @@ const submit = (values: object) =>
   elements(draw(NONE)).find((element) => element.type === "form")!.props.onSubmit!({ preventDefault() {}, currentTarget: values });
 
 test.each([
-  ["SSO", { querySelector: () => ({ value: "sample-sso" }) }],
+  ["SSO", { querySelector: () => ({ value: "sample-a" }) }],
   ["Key", { querySelectorAll: () => [{ value: "a" }, { value: "b" }], reset() {} }],
 ])("%s 로그인을 누르면 답이 올 때까지 로그인 중으로 보이고 아무것도 누를 수 없다", async (method, form) => {
-  if (method === "SSO") sent.mockResolvedValueOnce(Response.json({ profiles: ["sample-sso"] }));
+  if (method === "SSO") sent.mockResolvedValueOnce(Response.json({ choose: ["sample-a", "sample-b"] }));
   await press(NONE, `${method} 로그인`);
   expect(controls().some((control) => control.props.disabled)).toBe(false);
 
@@ -89,14 +89,35 @@ test.each([
   expect(controls().every((control) => control.props.disabled)).toBe(true);
 });
 
-test("프로필 목록을 기다리는 동안 다른 방법을 고를 수 없다", () => {
+test("맞는 프로필이 하나면 고르는 화면 없이 바로 로그인하고, 그동안 다른 방법을 고를 수 없다", () => {
   sent.mockReturnValueOnce(new Promise(() => {}));
   void press(NONE, "SSO 로그인");
-  expect(toggle(NONE)).toEqual({ label: expect.stringContaining("AWS 연결 안 됨"), inert: true });
+  expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "sso", env: "qa" });
+  expect(toggle(NONE)).toEqual({ label: "AWS 로그인 중", inert: true });
   expect(controls().map((control) => [text(control), control.props.disabled])).toEqual([
     ["SSO 로그인", true],
     ["Key 로그인", true],
   ]);
+});
+
+test("맞는 프로필이 여러 개면 고르게 하고, 고른 것과 보고 있는 환경을 보낸다", async () => {
+  sent.mockResolvedValueOnce(Response.json({ choose: ["sample-a", "sample-b"] }));
+  await press(NONE, "SSO 로그인");
+  expect(elements(draw(NONE)).filter(({ type }) => type === "option").map((one) => text(one))).toEqual(["sample-a", "sample-b"]);
+  sent.mockResolvedValueOnce(Response.json({ pending: true }));
+  submit({ querySelector: () => ({ value: "sample-b" }) });
+  await vi.waitFor(() => expect(text(draw(NONE))).toContain("브라우저에 뜬 AWS 창에서"));
+  expect(JSON.parse(sent.mock.calls[1][1].body)).toEqual({ action: "sso", env: "qa", profile: "sample-b" });
+});
+
+test("맞는 프로필이 없으면 필요한 것을 알리고, Key 로그인은 그대로 된다", async () => {
+  sent.mockResolvedValueOnce(Response.json({ error: "no-profile" }));
+  await press({ ...NONE, profiles: "none" }, "SSO 로그인");
+  const shown = text(draw({ ...NONE, profiles: "none" }));
+  expect(shown).toContain("이 환경의 AWS 계정에 맞는 SSO 프로필이 이 PC에 없습니다.");
+  expect(shown).toContain("aws configure sso");
+  press({ ...NONE, profiles: "none" }, "Key 로그인");
+  expect(text(draw(NONE))).toContain("Secret Access Key");
 });
 
 test("SSO 창에서 마치기를 기다리는 동안 머리글에 로그인 중으로 보인다", () => {
@@ -211,14 +232,11 @@ test("SSO를 기다릴 때는 답이 오는 한 계속 묻고, 답이 끊기면 
   );
 }, 15_000);
 
-test("프로필을 따로 둔 환경에서는 SSO만 권하고 Key 입력을 열지 않는다", async () => {
-  const live = { ...NONE, env: "live" as const, ssoOnly: true as const };
-  const labels = () => elements(draw(live)).filter(({ type }) => type === "button").map((element) => text(element));
-  expect(labels()).toEqual(["SSO 로그인"]);
-  expect(text(draw(live))).toContain("이 환경은 AWS 프로필을 따로 쓰므로 SSO로만 로그인합니다.");
-  // 다른 환경에서 열어 둔 Key 입력이 남아 있어도 보이지 않는다.
-  press(NONE, "Key 로그인");
-  expect(text(draw(live))).not.toContain("Secret Access Key");
+test("Key의 계정이 이 환경과 다르면 다른 계정이라 SSO로 로그인하라고 알린다", () => {
+  const shown = text(draw({ ...KEY, env: "live", state: "mismatch" }));
+  expect(shown).toContain("다른 AWS 계정");
+  expect(shown).toContain("저장한 Key는 이 환경의 AWS 계정이 아니어서 쓰지 않습니다. SSO로 로그인하세요.");
+  expect(shown).toContain("SSO 로그인");
 });
 
 test("Key 로그인에는 보고 있는 환경을 싣는다", async () => {
@@ -228,16 +246,19 @@ test("Key 로그인에는 보고 있는 환경을 싣는다", async () => {
   expect(JSON.parse(sent.mock.calls[0][1].body)).toEqual({ action: "key", accessKeyId: "a", secretAccessKey: "b", env: "qa" });
 });
 
-test("정한 계정과 다르면 무엇이 다른지 알리되 계정 번호는 적지 않는다", () => {
+test("SSO로 로그인한 계정이 다르면 알리되 계정 번호는 적지 않는다", () => {
   const shown = text(draw({ ...SSO, state: "mismatch" }));
   expect(shown).toContain("다른 AWS 계정");
-  expect(shown).toContain("BATCH_QA_ACCOUNT");
   expect(shown).not.toMatch(/\d{6}/);
 });
 
-test("계정 번호를 틀리게 적었으면 어느 변수를 고칠지 알린다", () => {
-  const shown = text(draw({ ...SSO, state: "mismatch", badAccount: true }));
-  expect(shown).toMatch(/BATCH_\s*QA\s*_ACCOUNT\s*값이 12자리 숫자가 아닙니다/);
-  expect(shown).toContain("AWS 계정 설정 오류");
-  expect(shown).not.toMatch(/다릅니다|다른 AWS 계정/);
+test.each([
+  ["unread", "failed", "배치 설정을 읽지 못해"],
+  ["sql", "failed", "supabase/migrations/20261231060000_env.sql"],
+  ["account", "disconnected", "BATCH_QA_ACCOUNT"],
+] as const)("배치 설정 때문에 묻지 못했으면(%s) 이유를 알리고 로그인 버튼을 두지 않는다. 연결과 키는 끊을 수 있다", (setup, state, expected) => {
+  const shown = text(draw({ ...NONE, state, setup }));
+  expect(shown).toContain(expected);
+  expect(shown).not.toMatch(/SSO 로그인|Key 로그인/);
+  expect(text(draw({ ...KEY, state, setup }))).toContain("저장한 키 지우기");
 });

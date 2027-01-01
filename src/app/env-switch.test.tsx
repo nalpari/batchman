@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import { varsOf } from "@/lib/env-vars";
 import { ENVS } from "@/lib/envs";
 import { EnvSwitch } from "./env-switch";
 import { EnvName, freezeAround } from "./env-name";
@@ -10,15 +11,10 @@ vi.mock("next/link", async (original) => ({ ...(await original<typeof import("ne
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (node: unknown) => node }));
 
 const [QD, QA, LIVE] = ENVS;
-beforeEach(() => {
-  vi.unstubAllEnvs();
-  for (const { key } of ENVS) for (const name of ["CLUSTER", "FAMILY", "CONTAINER", "LOG_GROUP"]) vi.stubEnv(`BATCH_${key.toUpperCase()}_${name}`, undefined);
-});
-const html = (env: (typeof ENVS)[number]) => renderToStaticMarkup(<EnvSwitch env={env} />);
+const html = (env: (typeof ENVS)[number], written: Record<string, string> | null = {}) => renderToStaticMarkup(<EnvSwitch env={env} vars={written ? varsOf(written) : undefined} />);
 
 test("설정한 환경은 누를 수 있고, 설정하지 않은 환경은 누를 수 없다고 알린다", () => {
-  vi.stubEnv("BATCH_QD_CLUSTER", "c");
-  const shown = html(QA);
+  const shown = html(QA, { BATCH_QD_CLUSTER: "c" });
   expect(shown).toMatch(/<a[^>]*href="\/\?env=qd"[^>]*><span>QD<\/span><\/a>/);
   expect(shown).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/"[^>]*><span>QA<\/span><\/a>|<a[^>]*href="\/"[^>]*aria-current="page"[^>]*><span>QA<\/span><\/a>/);
   expect(shown).not.toContain("env=live");
@@ -30,6 +26,12 @@ test("QA는 기본 화면이라 설정이 없어도 돌아갈 수 있고, 보고
   expect(shown).toContain('href="/"');
   expect(shown).toMatch(/env=live/);
   expect(shown).toMatch(/aria-disabled="true"[^>]*>QD/);
+});
+
+test("배치 설정을 읽지 못했으면 설정하지 않았다고 하지 않는다", () => {
+  const shown = html(QA, null);
+  expect(shown).toMatch(/env=qd.*env=live/);
+  expect(shown).not.toContain("설정 안 됨");
 });
 
 test("실패 목록의 링크에 환경을 담는다", () => {

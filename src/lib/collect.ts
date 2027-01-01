@@ -18,14 +18,18 @@ import {
   stateOf,
 } from "./aws";
 import { readChoice } from "./aws-choice";
-import { batchEnv, type Env, ENVS, findEnv, isConfigured, missingVars } from "./envs";
+import type { Vars } from "./env-vars";
+import { accountOf, batchEnv, type Env, ENVS, findEnv, isConfigured, missingVars } from "./envs";
+import { teamEnv } from "./team-env";
 import { within } from "./within";
 
 type Reason =
   | "setup"
+  /** 배치 설정을 읽지 못했다. 비어 있는 것과 다르다. */
+  | "unread"
   /** 관리자가 이 환경의 앱 수집을 열지 않았다. */
   | "closed"
-  /** Key 로그인으로는 볼 수 없는 다른 계정의 환경이다. */
+  /** 로그인한 Key의 계정이 아닌 환경이다. */
   | "key"
   /** 환경에 정한 AWS 계정이 아니다. */
   | "account"
@@ -70,9 +74,11 @@ const work = (): Work => (globalThis.batchmanCollect ??= { jobs: new Map() });
 /** 테이블, 열, 함수가 없다는 PostgREST와 Postgres의 코드. SQL을 아직 실행하지 않았거나 예전 것을 실행한 것이다. */
 const NO_SQL = /^(PGRST202|PGRST204|PGRST205|42P01|42703|42883)$/;
 
-/** 수집하기 전에 할 일. 비어 있는 변수 이름, `sql`(스크립트 실행), `closed`(환경이 닫힘), `unknown`(확인하지 못함)이고, 다 됐으면 null. */
-export async function missingSetup(env: Env): Promise<string[] | "sql" | "closed" | "unknown" | null> {
-  const missing = missingVars(env);
+/** 수집하기 전에 할 일. 비었거나 모양이 틀린 설정의 이름, `env-sql`과 `sql`(스크립트 실행), `closed`(환경이 닫힘), `unknown`(확인하지 못함)이고, 다 됐으면 null. */
+export async function missingSetup(env: Env): Promise<string[] | "env-sql" | "sql" | "closed" | "unknown" | null> {
+  const team = await teamEnv();
+  if ("error" in team) return team.error === "sql" ? "env-sql" : "unknown";
+  const missing = missingVars(env, team.vars);
   if (missing.length) return missing;
   const { data, error } = await (await createClient())
     .from("environments")
@@ -84,14 +90,23 @@ export async function missingSetup(env: Env): Promise<string[] | "sql" | "closed
 }
 
 const AWS_REASON = { failed: "unreachable", disconnected: "aws", mismatch: "account" } as const;
+/** 읽기 직전의 확인. 연결됐으면 null. */
+async function awsProblem(env: Env, vars: Vars, source: Source) {
+  const state = await checkAws(source, targetOf(env, vars));
+  if (state === "connected") return null;
+  return state === "mismatch" && typeof source === "function" ? "key" : AWS_REASON[state];
+}
+/** `missingVars()`로 계정 번호가 있는 것을 확인한 뒤에 부른다. */
+const targetOf = (env: Env, vars: Vars) => ({ account: accountOf(env, vars)!, region: vars("AWS_REGION") });
 
 /** 이 환경을 지금 수집할 수 있는지. 보고 있지 않은 환경도 자동으로 수집할지 정할 때 쓴다. */
 export async function canCollect(env: Env) {
-  if (missingVars(env).length) return false;
   try {
-    const { name, source } = currentLogin(undefined, env);
-    if (name === null) return false;
-    const [state, missing] = await Promise.all([checkAws(source, env, askRecently), missingSetup(env)]);
+    const team = await teamEnv();
+    if ("error" in team || missingVars(env, team.vars).length) return false;
+    const { source } = currentLogin(accountOf(env, team.vars));
+    if (!source) return false;
+    const [state, missing] = await Promise.all([checkAws(source, targetOf(env, team.vars), askRecently), missingSetup(env)]);
     return state === "connected" && missing === null;
   } catch {
     return false;
@@ -129,29 +144,29 @@ function reasonOf(error: unknown): Reason {
   return NETWORK.test(`${name} ${message}`) ? "unreachable" : "failed";
 }
 
-async function readAndSave(env: Env, source: Source, db: SupabaseClient, startedAt: string, signal: AbortSignal) {
+async function readAndSave(env: Env, vars: Vars, source: Source, db: SupabaseClient, startedAt: string, signal: AbortSignal) {
   // 쓸 때만 SDK를 읽는다.
   const [{ createAws }, providers] = await Promise.all([
     import("../../collector/src/aws.ts"),
     import("@aws-sdk/credential-providers"),
   ]);
   const credentials = credentialsFor(source, providers);
-  const aws = createAws(process.env.AWS_REGION!.trim(), { credentials, logger: silent }, signal);
+  const aws = createAws(vars("AWS_REGION")!, { credentials, logger: silent }, signal);
   // 마지막 수집 시각은 `finish_collection()`이 종료 기록과 함께 남긴다.
   const store = { ...storeWith(db), markCollected: async () => {} };
   // PC마다 시계가 달라 데이터베이스가 정한 시작 시각을 기준으로 삼는다.
-  return collectEnv(batchEnv(env), aws, store, new Date(startedAt));
+  return collectEnv(batchEnv(env, vars), aws, store, new Date(startedAt));
 }
 
-async function collect(env: Env, source: Source, token: string, auto: boolean, cancel: AbortSignal): Promise<Settled> {
+async function collect(env: Env, vars: Vars, source: Source, token: string, auto: boolean, cancel: AbortSignal): Promise<Settled> {
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(LIMIT)]);
   const stopped = (): Reason => (cancel.aborted ? "cancelled" : "timeout");
 
-  const state = await checkAws(source, env);
+  const problem = await awsProblem(env, vars, source);
   if (signal.aborted) return { error: stopped() };
-  if (state !== "connected") {
+  if (problem) {
     forgetAws(); // 화면이 조금 전의 연결됨을 다시 보이지 않게 한다.
-    return { error: AWS_REASON[state] };
+    return { error: problem };
   }
 
   // 도중에 끊으면 시작됐는지 모르게 되므로 시작과 종료는 취소하지 않고 짧은 제한 시간만 둔다.
@@ -164,7 +179,7 @@ async function collect(env: Env, source: Source, token: string, auto: boolean, c
 
   let result: Settled;
   try {
-    const counts = await within(signal, readAndSave(env, source, clientOf(token, signal), data.started_at, signal));
+    const counts = await within(signal, readAndSave(env, vars, source, clientOf(token, signal), data.started_at, signal));
     result = { ok: true, ...counts };
   } catch (error) {
     const reason = signal.aborted ? stopped() : reasonOf(error);
@@ -187,16 +202,14 @@ async function collect(env: Env, source: Source, token: string, auto: boolean, c
   return ok ? { error: "unfinished" } : result;
 }
 
-type Login = ReturnType<typeof currentLogin>;
-
 /** 환경 하나를 수집하고 원인 분석을 시작한다. 던지지 않아 다른 환경을 막지 않는다. */
-async function collectAndAnalyze(env: Env, { source, otherAccount }: Login, token: string, auto: boolean, cancel: AbortSignal): Promise<Settled> {
-  if (missingVars(env).length) return { error: "setup" };
-  if (otherAccount) return { error: "key" };
+async function collectAndAnalyze(env: Env, vars: Vars, source: Source | undefined, token: string, auto: boolean, cancel: AbortSignal): Promise<Settled> {
+  if (missingVars(env, vars).length) return { error: "setup" };
+  if (!source) return { error: "aws" };
   try {
-    const result = await collect(env, source, token, auto, cancel);
+    const result = await collect(env, vars, source, token, auto, cancel);
     // 다른 PC가 방금 수집해 건너뛰었어도, 그 PC에 키가 없으면 분석은 여기서 해야 한다.
-    if (!cancel.aborted && !("error" in result)) startAnalyze(env, source, clientOf(token));
+    if (!cancel.aborted && !("error" in result)) startAnalyze(env, vars, source, clientOf(token));
     return result;
   } catch (error) {
     console.error("수집 실패", error instanceof Error ? error.name : "");
@@ -210,18 +223,24 @@ async function collectAndAnalyze(env: Env, { source, otherAccount }: Login, toke
  * `seen`은 화면에서 본 AWS 로그인이다. 그사이 바뀌었으면 시작하지 않는다.
  */
 export async function startCollect(auto: boolean, seen: SeenLogin): Promise<CollectResult> {
-  const targets = ENVS.filter(isConfigured);
-  if (targets.every((env) => missingVars(env).length)) return { error: "setup" };
+  const team = await teamEnv();
+  if ("error" in team) return { error: team.error === "sql" ? "setup" : "unread" };
+  const { vars, left } = team;
+  const targets = ENVS.filter((env) => isConfigured(env, vars));
+  if (targets.every((env) => missingVars(env, vars).length)) return { error: "setup" };
   const now = work();
-  let choice;
+  let logins;
   try {
-    choice = readChoice();
+    const choice = readChoice();
+    if (!isSeen(seen, choice)) return { error: "changed" };
+    logins = targets.map((env) => ({ env, source: currentLogin(accountOf(env, vars), choice).source }));
   } catch {
     return { error: "aws" }; // 무엇을 골랐는지 모른다.
   }
-  if (!isSeen(seen, choice)) return { error: "changed" };
-  if (!currentLogin(choice).name) return { error: "aws" };
-  const logins = targets.map((env) => ({ env, login: currentLogin(choice, env) }));
+  if (!logins.some(({ source }) => source)) return { error: "aws" };
+  // 설정을 읽은 사람이 로그아웃하면 그 설정으로 하는 일을 멈춘다.
+  left.addEventListener("abort", cancelCollect);
+  if (left.aborted) return { error: "cancelled" };
   // 로그인이 바뀌면 하던 수집을 멈추므로, 도는 중이면 같은 로그인으로 하는 것이다.
   if (now.running) return { pending: true, job: now.running.id };
 
@@ -237,7 +256,7 @@ export async function startCollect(auto: boolean, seen: SeenLogin): Promise<Coll
       if (cancel.signal.aborted) job.result = { error: "cancelled" };
       else if (!user) job.result = { error: "save" };
       else {
-        const envs = logins.map(async ({ env, login }) => ({ env: env.key, result: await collectAndAnalyze(env, login, user, auto, cancel.signal) }));
+        const envs = logins.map(async ({ env, source }) => ({ env: env.key, result: await collectAndAnalyze(env, vars, source, user, auto, cancel.signal) }));
         job.result = { envs: await Promise.all(envs) };
       }
       if (!cancel.signal.aborted) now.settled = job.result;
@@ -262,21 +281,23 @@ export async function startCollect(auto: boolean, seen: SeenLogin): Promise<Coll
 export async function startRedo(id: unknown, key: unknown): Promise<RedoResult> {
   const env = findEnv(key);
   if (!env || typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) return { error: "failed" };
-  if (missingVars(env).length) return { error: "setup" };
-  let login;
+  const team = await teamEnv();
+  if ("error" in team) return { error: team.error === "sql" ? "setup" : "unread" };
+  const { vars, left } = team;
+  if (missingVars(env, vars).length) return { error: "setup" };
+  let source: Source | undefined;
   try {
-    login = currentLogin(undefined, env);
-  } catch {
-    return { error: "aws" }; // 무엇을 골랐는지 모른다.
-  }
-  const { name, source } = login;
-  if (!name) return { error: "aws" };
-  if (login.otherAccount) return { error: "key" };
-  return redoAnalyze(env, source, id, async () => {
-    const [state, token] = await Promise.all([checkAws(source, env), within(AbortSignal.timeout(CALL_LIMIT), accessToken()).catch(() => null)]);
-    if (state !== "connected") {
+    source = currentLogin(accountOf(env, vars)).source;
+  } catch {} // 무엇을 골랐는지 모른다.
+  if (!source) return { error: "aws" };
+  const login = source;
+  left.addEventListener("abort", cancelCollect);
+  if (left.aborted) return { error: "cancelled" };
+  return redoAnalyze(env, vars, login, id, async () => {
+    const [problem, token] = await Promise.all([awsProblem(env, vars, login), within(AbortSignal.timeout(CALL_LIMIT), accessToken()).catch(() => null)]);
+    if (problem) {
       forgetAws();
-      return { error: AWS_REASON[state] };
+      return { error: problem };
     }
     return token ? { db: clientOf(token) } : { error: "failed" };
   });

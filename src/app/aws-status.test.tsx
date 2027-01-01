@@ -5,6 +5,7 @@ import Home from "./page";
 
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), useRouter: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getAllowedUser: async () => ({ name: "홍길동", email: "user@example.com" }) }));
+vi.mock("@/lib/team-env", () => ({ teamEnv: async () => (reads.push("env"), { error: "unread" }) }));
 const { reads, gate } = vi.hoisted(() => ({ reads: [] as string[], gate: vi.fn(async () => {}) }));
 vi.mock("@/lib/analyses", () => ({ getFailures: async () => (reads.push("failures"), null) }));
 vi.mock("@/lib/runs", () => ({
@@ -34,7 +35,7 @@ test("서로 기다릴 필요 없는 조회는 나란히 한다", async () => {
   gate.mockReturnValueOnce(new Promise<void>((done) => (open = done)));
   reads.length = 0;
   const page = Home({ params: Promise.resolve({}), searchParams: Promise.resolve({}) });
-  await vi.waitFor(() => expect(reads.sort()).toEqual(["failures", "runs"]));
+  await vi.waitFor(() => expect(reads.sort()).toEqual(["env", "failures", "runs"]));
   open();
   await page;
 });
